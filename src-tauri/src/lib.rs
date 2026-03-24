@@ -1,0 +1,83 @@
+mod ollama;
+
+use std::sync::Mutex;
+
+static OLLAMA_PROCESS: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+fn start_ollama_if_needed() {
+    std::thread::spawn(|| {
+        // Check if Ollama is already running
+        let is_running = reqwest::blocking::Client::new()
+            .get("http://localhost:11434/api/tags")
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .is_ok();
+
+        if !is_running {
+            log::info!("Ollama not running, attempting to start...");
+
+            // Try native `ollama` first, then Windows `ollama.exe` (for WSL)
+            let result = std::process::Command::new("ollama")
+                .arg("serve")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .or_else(|_| {
+                    std::process::Command::new("ollama.exe")
+                        .arg("serve")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                });
+
+            match result {
+                Ok(child) => {
+                    log::info!("Ollama started (pid: {})", child.id());
+                    *OLLAMA_PROCESS.lock().unwrap() = Some(child);
+                }
+                Err(e) => log::warn!("Failed to start Ollama: {}. Is it installed?", e),
+            }
+        } else {
+            log::info!("Ollama is already running (not managed by us)");
+        }
+    });
+}
+
+fn stop_ollama() {
+    if let Some(mut child) = OLLAMA_PROCESS.lock().unwrap().take() {
+        log::info!("Stopping Ollama (pid: {})...", child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_sql::Builder::new().build())
+        .setup(|app| {
+            if cfg!(debug_assertions) {
+                app.handle().plugin(
+                    tauri_plugin_log::Builder::default()
+                        .level(log::LevelFilter::Info)
+                        .build(),
+                )?;
+            }
+
+            start_ollama_if_needed();
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ollama::ollama_health_check,
+            ollama::ollama_generate,
+            ollama::ollama_generate_sentence,
+            ollama::ollama_generate_definition,
+            ollama::ollama_validate_word,
+            ollama::ollama_generate_fill_blank,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+
+    stop_ollama();
+}

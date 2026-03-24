@@ -1,0 +1,108 @@
+import { useSessionStore } from '../../stores/sessionStore';
+import { ReviewButtons } from './ReviewButtons';
+import { SessionProgress } from './SessionProgress';
+
+export function FlashCard() {
+  const { cards, currentIndex, showAnswer, additionalSentences, loadingSentences, showCardAnswer } =
+    useSessionStore();
+
+  const card = cards[currentIndex];
+  if (!card) return null;
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-6">
+      <SessionProgress current={currentIndex + 1} total={cards.length} />
+
+      <div className="bg-surface rounded-xl border border-surface-lighter overflow-hidden">
+        {/* Front: Example sentence */}
+        <div className="p-8">
+          <p className="text-text-dim text-xs uppercase tracking-wider mb-4">
+            What does this word mean?
+          </p>
+          <p className="text-xl leading-relaxed">
+            {card.example_sentence ? (
+              highlightWord(card.example_sentence, card.word)
+            ) : (
+              <span className="text-primary-light text-2xl font-bold">{card.word}</span>
+            )}
+          </p>
+        </div>
+
+        {/* Show Answer Button or Answer */}
+        {!showAnswer ? (
+          <div className="border-t border-surface-lighter p-6 text-center">
+            <button
+              onClick={showCardAnswer}
+              className="bg-surface-lighter hover:bg-surface-light text-text px-8 py-3 rounded-lg font-medium transition-colors cursor-pointer"
+            >
+              Show Answer
+            </button>
+          </div>
+        ) : (
+          <div className="border-t border-surface-lighter p-8 space-y-6 bg-surface-light/30">
+            {/* Word and definition */}
+            <div>
+              <h3 className="text-2xl font-bold text-primary-light mb-2">{card.word}</h3>
+              {card.part_of_speech && (
+                <span className="text-xs bg-primary/20 text-primary-light px-2 py-0.5 rounded">
+                  {card.part_of_speech}
+                </span>
+              )}
+            </div>
+
+            {card.definition && (
+              <div>
+                <p className="text-text-dim text-xs uppercase tracking-wider mb-1">Definition</p>
+                <p className="text-text">{card.definition}</p>
+              </div>
+            )}
+
+            {card.translation && (
+              <div>
+                <p className="text-text-dim text-xs uppercase tracking-wider mb-1">Translation</p>
+                <p className="text-text text-lg">🇹🇷 {card.translation}</p>
+              </div>
+            )}
+
+            {/* Additional sentences */}
+            <div>
+              <p className="text-text-dim text-xs uppercase tracking-wider mb-2">
+                More Examples
+              </p>
+              {loadingSentences ? (
+                <p className="text-text-dim text-sm italic">Generating examples...</p>
+              ) : additionalSentences.length > 0 ? (
+                <ul className="space-y-2">
+                  {additionalSentences.map((s, i) => (
+                    <li key={i} className="text-text-muted text-sm pl-3 border-l-2 border-primary/30">
+                      {highlightWord(s, card.word)}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-text-dim text-sm italic">No additional examples available.</p>
+              )}
+            </div>
+
+            <ReviewButtons />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function highlightWord(sentence: string, word: string): React.ReactNode {
+  const regex = new RegExp(`(${word})`, 'gi');
+  const parts = sentence.split(regex);
+
+  return parts.map((part, i) =>
+    regex.test(part) ? (
+      <span key={i} className="text-primary-light font-bold underline decoration-primary/40">
+        {part}
+      </span>
+    ) : (
+      <span key={i}>{part}</span>
+    )
+  );
+}

@@ -1,0 +1,4 @@
+src-tauri/resources/tts/** -diff linguist-vendored
+src-tauri/resources/tts/**/*.onnx binary
+src-tauri/resources/tts/**/*.bin binary
+src/assets/scowl/** linguist-vendored

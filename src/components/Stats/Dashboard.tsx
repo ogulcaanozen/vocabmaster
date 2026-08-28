@@ -14,35 +14,35 @@ export function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
 
   useEffect(() => {
-    loadStats();
+    async function loadStats() {
+      const db = await getDb();
+
+      const [totalRow] = await db.select<{ count: number }[]>('SELECT COUNT(*) as count FROM words');
+      const [newRow] = await db.select<{ count: number }[]>(
+        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'new'"
+      );
+      const [learningRow] = await db.select<{ count: number }[]>(
+        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'learning'"
+      );
+      const [reviewRow] = await db.select<{ count: number }[]>(
+        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'review'"
+      );
+      const [quizRow] = await db.select<{ total: number; correct: number }[]>(
+        'SELECT COUNT(*) as total, SUM(CASE WHEN correct THEN 1 ELSE 0 END) as correct FROM quiz_results'
+      );
+
+      setStats({
+        totalWords: totalRow.count,
+        newWords: newRow.count,
+        learningWords: learningRow.count,
+        reviewWords: reviewRow.count,
+        totalQuizzes: quizRow.total,
+        quizAccuracy: quizRow.total > 0 ? Math.round((quizRow.correct / quizRow.total) * 100) : 0,
+      });
+    }
+
+    void loadStats();
   }, []);
-
-  async function loadStats() {
-    const db = await getDb();
-
-    const [totalRow] = await db.select<{ count: number }[]>('SELECT COUNT(*) as count FROM words');
-    const [newRow] = await db.select<{ count: number }[]>(
-      "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'new'"
-    );
-    const [learningRow] = await db.select<{ count: number }[]>(
-      "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'learning'"
-    );
-    const [reviewRow] = await db.select<{ count: number }[]>(
-      "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'review'"
-    );
-    const [quizRow] = await db.select<{ total: number; correct: number }[]>(
-      'SELECT COUNT(*) as total, SUM(CASE WHEN correct THEN 1 ELSE 0 END) as correct FROM quiz_results'
-    );
-
-    setStats({
-      totalWords: totalRow.count,
-      newWords: newRow.count,
-      learningWords: learningRow.count,
-      reviewWords: reviewRow.count,
-      totalQuizzes: quizRow.total,
-      quizAccuracy: quizRow.total > 0 ? Math.round((quizRow.correct / quizRow.total) * 100) : 0,
-    });
-  }
 
   if (!stats) return <div className="p-8 text-text-dim">Loading stats...</div>;
 

@@ -25,6 +25,8 @@ dist-ssr
 
 # Tauri
 src-tauri/target/
+src-tauri/google_oauth.local.json
+*:Zone.Identifier
 
 # Database
 *.db

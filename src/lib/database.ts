@@ -109,6 +109,14 @@ export interface DueCard extends Word {
   example_sentence: string | null;
 }
 
+export interface WordNeedingLearningContent extends Word {
+  example_count: number;
+}
+
+export interface ExerciseWord extends Word {
+  example_sentence: string | null;
+}
+
 export async function addWord(word: string, definition?: string, translation?: string, partOfSpeech?: string): Promise<number> {
   const db = await getDb();
   const result = await db.execute(
@@ -132,6 +140,32 @@ export async function getAllWords(): Promise<Word[]> {
   return await db.select<Word[]>('SELECT * FROM words ORDER BY created_at DESC');
 }
 
+export async function getExerciseWords(): Promise<ExerciseWord[]> {
+  const db = await getDb();
+  return await db.select<ExerciseWord[]>(
+    `SELECT w.*,
+       (SELECT sentence FROM generated_content
+        WHERE word_id = w.id ORDER BY generated_at DESC LIMIT 1) AS example_sentence
+     FROM words w
+     ORDER BY datetime(w.created_at) DESC, w.id DESC`,
+  );
+}
+
+export async function getWordsNeedingLearningContent(): Promise<WordNeedingLearningContent[]> {
+  const db = await getDb();
+  return await db.select<WordNeedingLearningContent[]>(
+    `SELECT w.*, COUNT(gc.id) AS example_count
+     FROM words w
+     LEFT JOIN generated_content gc ON gc.word_id = w.id
+     GROUP BY w.id
+     HAVING COUNT(gc.id) < 3
+        OR w.definition IS NULL OR trim(w.definition) = ''
+        OR w.translation IS NULL OR trim(w.translation) = ''
+        OR w.part_of_speech IS NULL OR trim(w.part_of_speech) = ''
+     ORDER BY w.id ASC`,
+  );
+}
+
 export async function getWordsWithSrs(): Promise<(Word & { status: string; next_review: string })[]> {
   const db = await getDb();
   return await db.select(
@@ -153,6 +187,26 @@ export async function updateWord(wordId: number, definition: string, translation
   await db.execute(
     'UPDATE words SET definition = ?, translation = ?, part_of_speech = ? WHERE id = ?',
     [definition, translation, partOfSpeech, wordId]
+  );
+}
+
+export async function fillMissingWordLearningContent(
+  wordId: number,
+  definition: string,
+  translation: string,
+  partOfSpeech: string,
+): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE words
+     SET definition = CASE
+           WHEN definition IS NULL OR trim(definition) = '' THEN ? ELSE definition END,
+         translation = CASE
+           WHEN translation IS NULL OR trim(translation) = '' THEN ? ELSE translation END,
+         part_of_speech = CASE
+           WHEN part_of_speech IS NULL OR trim(part_of_speech) = '' THEN ? ELSE part_of_speech END
+     WHERE id = ?`,
+    [definition, translation, partOfSpeech, wordId],
   );
 }
 
@@ -187,11 +241,24 @@ export async function reviewCard(cardId: number, easeFactor: number, intervalDay
 // ── Generated Content ──
 
 export async function saveGeneratedSentence(wordId: number, sentence: string): Promise<void> {
+  const normalizedSentence = sentence.trim();
+  if (!normalizedSentence) return;
+
   const db = await getDb();
   await db.execute(
-    'INSERT INTO generated_content (word_id, sentence) VALUES (?, ?)',
-    [wordId, sentence]
+    `INSERT INTO generated_content (word_id, sentence)
+     SELECT ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM generated_content WHERE word_id = ? AND sentence = ?
+     )`,
+    [wordId, normalizedSentence, wordId, normalizedSentence],
   );
+}
+
+export async function saveGeneratedSentences(wordId: number, sentences: string[]): Promise<void> {
+  for (const sentence of sentences) {
+    await saveGeneratedSentence(wordId, sentence);
+  }
 }
 
 export async function getGeneratedSentences(wordId: number): Promise<{ sentence: string }[]> {
@@ -223,4 +290,27 @@ export async function getSetting(key: string): Promise<string | null> {
 export async function updateSetting(key: string, value: string): Promise<void> {
   const db = await getDb();
   await db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [key, value]);
+}
+
+const CUSTOM_ENGLISH_WORDS_SETTING = 'custom_english_words';
+
+export async function getCustomEnglishWords(): Promise<string[]> {
+  const value = await getSetting(CUSTOM_ENGLISH_WORDS_SETTING);
+  if (!value) return [];
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((word): word is string => typeof word === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function addCustomEnglishWord(word: string): Promise<void> {
+  const words = await getCustomEnglishWords();
+  if (words.includes(word)) return;
+
+  await updateSetting(CUSTOM_ENGLISH_WORDS_SETTING, JSON.stringify([...words, word]));
 }

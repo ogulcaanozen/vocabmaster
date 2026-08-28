@@ -6,12 +6,32 @@ export interface WordInfo {
   part_of_speech: string;
 }
 
-export interface WordValidation {
-  is_valid: boolean;
+export interface LearningContent {
   definition: string;
   translation: string;
   part_of_speech: string;
   sentences: string[];
+}
+
+export interface GoogleAuthStatus {
+  connected: boolean;
+}
+
+export interface GoogleSheetFile {
+  id: string;
+  name: string;
+  modifiedTime: string | null;
+  webViewLink: string | null;
+}
+
+export interface GoogleSheetData {
+  values: string[][];
+}
+
+export interface SpeechAudio {
+  audioBase64: string;
+  mimeType: string;
+  durationMs: number;
 }
 
 export async function checkOllama(): Promise<boolean> {
@@ -26,10 +46,46 @@ export async function generateDefinition(model: string, word: string, nativeLang
   return await invoke<WordInfo>('ollama_generate_definition', { model, word, nativeLanguage });
 }
 
-export async function validateWord(model: string, word: string, nativeLanguage: string): Promise<WordValidation> {
-  return await invoke<WordValidation>('ollama_validate_word', { model, word, nativeLanguage });
+export async function generateLearningContent(
+  model: string,
+  word: string,
+  nativeLanguage: string,
+): Promise<LearningContent> {
+  return await invoke<LearningContent>('ollama_generate_learning_content', {
+    model,
+    word,
+    nativeLanguage,
+  });
 }
 
 export async function generateFillBlank(model: string, word: string): Promise<string> {
   return await invoke<string>('ollama_generate_fill_blank', { model, word });
+}
+
+export async function getGoogleAuthStatus(): Promise<GoogleAuthStatus> {
+  return await invoke<GoogleAuthStatus>('google_auth_status');
+}
+
+export async function connectGoogle(): Promise<GoogleAuthStatus> {
+  return await invoke<GoogleAuthStatus>('google_connect');
+}
+
+export async function disconnectGoogle(): Promise<void> {
+  await invoke('google_disconnect');
+}
+
+export async function listGoogleSheets(): Promise<GoogleSheetFile[]> {
+  return await invoke<GoogleSheetFile[]>('google_list_sheets');
+}
+
+export async function fetchGoogleSheet(spreadsheetId: string): Promise<GoogleSheetData> {
+  return await invoke<GoogleSheetData>('google_fetch_sheet', { spreadsheetId });
+}
+
+export async function openGooglePage(page: 'translate' | 'credentials' | 'library'): Promise<void> {
+  await invoke('google_open_page', { page });
+}
+
+export async function synthesizeSpeech(text: string): Promise<SpeechAudio> {
+  return await invoke<SpeechAudio>('tts_synthesize', { text });
 }

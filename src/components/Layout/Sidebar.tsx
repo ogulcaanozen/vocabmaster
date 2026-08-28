@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { checkOllama } from '../../lib/tauriCommands';
 
-type Page = 'words' | 'learn' | 'stats';
+type Page = 'words' | 'learn' | 'exercises' | 'translate' | 'stats';
 
 interface SidebarProps {
   currentPage: Page;
@@ -28,6 +28,8 @@ export function Sidebar({ currentPage, onNavigate }: SidebarProps) {
   const items: { id: Page; label: string; icon: string }[] = [
     { id: 'words', label: 'Words', icon: '📚' },
     { id: 'learn', label: 'Learn', icon: '🧠' },
+    { id: 'exercises', label: 'Exercises', icon: '✏️' },
+    { id: 'translate', label: 'Google Translate', icon: '🌐' },
     { id: 'stats', label: 'Stats', icon: '📊' },
   ];
 

@@ -1,27 +1,36 @@
+import { useEffect } from 'react';
+import { usePronunciationStore } from '../../stores/pronunciationStore';
 import { useSessionStore } from '../../stores/sessionStore';
+import { InteractiveSentence } from './InteractiveSentence';
 import { ReviewButtons } from './ReviewButtons';
 import { SessionProgress } from './SessionProgress';
+import { PronunciationButton } from '../Pronunciation/PronunciationButton';
 
 export function FlashCard() {
   const { cards, currentIndex, showAnswer, additionalSentences, loadingSentences, showCardAnswer } =
     useSessionStore();
+  const stopPronunciation = usePronunciationStore((state) => state.stop);
 
   const card = cards[currentIndex];
+
+  useEffect(() => () => stopPronunciation(), [card?.id, stopPronunciation]);
+
   if (!card) return null;
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <SessionProgress current={currentIndex + 1} total={cards.length} />
 
-      <div className="bg-surface rounded-xl border border-surface-lighter overflow-hidden">
+      <div className="bg-surface rounded-xl border border-surface-lighter">
         {/* Front: Example sentence */}
-        <div className="p-8">
-          <p className="text-text-dim text-xs uppercase tracking-wider mb-4">
+        <div className="relative p-8">
+          <PronunciationButton word={card.word} className="absolute right-6 top-6" />
+          <p className="text-text-dim text-xs uppercase tracking-wider mb-4 pr-10">
             What does this word mean?
           </p>
           <p className="text-xl leading-relaxed">
             {card.example_sentence ? (
-              highlightWord(card.example_sentence, card.word)
+              <InteractiveSentence sentence={card.example_sentence} highlightTerm={card.word} />
             ) : (
               <span className="text-primary-light text-2xl font-bold">{card.word}</span>
             )}
@@ -75,7 +84,7 @@ export function FlashCard() {
                 <ul className="space-y-2">
                   {additionalSentences.map((s, i) => (
                     <li key={i} className="text-text-muted text-sm pl-3 border-l-2 border-primary/30">
-                      {highlightWord(s, card.word)}
+                      <InteractiveSentence sentence={s} highlightTerm={card.word} />
                     </li>
                   ))}
                 </ul>
@@ -89,20 +98,5 @@ export function FlashCard() {
         )}
       </div>
     </div>
-  );
-}
-
-function highlightWord(sentence: string, word: string): React.ReactNode {
-  const regex = new RegExp(`(${word})`, 'gi');
-  const parts = sentence.split(regex);
-
-  return parts.map((part, i) =>
-    regex.test(part) ? (
-      <span key={i} className="text-primary-light font-bold underline decoration-primary/40">
-        {part}
-      </span>
-    ) : (
-      <span key={i}>{part}</span>
-    )
   );
 }

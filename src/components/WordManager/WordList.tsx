@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useWordStore } from '../../stores/wordStore';
+import { PronunciationButton } from '../Pronunciation/PronunciationButton';
 
 export function WordList() {
   const { words, fetchWords, deleteWord, loading } = useWordStore();
@@ -46,6 +47,7 @@ export function WordList() {
               <div className="flex-1">
                 <div className="flex items-center gap-3">
                   <span className="text-text font-semibold text-lg">{w.word}</span>
+                  <PronunciationButton word={w.word} />
                   {w.part_of_speech && (
                     <span className="text-xs bg-primary/20 text-primary-light px-2 py-0.5 rounded">
                       {w.part_of_speech}

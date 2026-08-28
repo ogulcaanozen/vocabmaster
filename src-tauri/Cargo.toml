@@ -11,8 +11,13 @@ rust-version = "1.77.2"
 name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2.5.6", features = [] }
+serde_json = "1.0"
 
 [dependencies]
 serde_json = "1.0"
@@ -23,3 +28,8 @@ tauri-plugin-log = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 reqwest = { version = "0.12", features = ["json", "blocking"] }
 tokio = { version = "1", features = ["full"] }
+base64 = "0.22"
+rand = "0.8"
+sha2 = "0.10"
+url = "2.5"
+sherpa-onnx = "1.13.6"

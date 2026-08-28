@@ -1,6 +1,9 @@
+mod google;
 mod ollama;
+mod tts;
 
 use std::sync::Mutex;
+use tauri::Manager;
 
 static OLLAMA_PROCESS: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
@@ -66,15 +69,30 @@ pub fn run() {
 
             start_ollama_if_needed();
 
+            let model_dir = tts::resolve_model_dir(app.handle());
+            app.manage(tts::TtsState::new(model_dir));
+
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                app_handle.state::<tts::TtsState>().preload();
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            google::google_auth_status,
+            google::google_connect,
+            google::google_disconnect,
+            google::google_list_sheets,
+            google::google_fetch_sheet,
+            google::google_open_page,
             ollama::ollama_health_check,
             ollama::ollama_generate,
             ollama::ollama_generate_sentence,
             ollama::ollama_generate_definition,
-            ollama::ollama_validate_word,
+            ollama::ollama_generate_learning_content,
             ollama::ollama_generate_fill_blank,
+            tts::tts_synthesize,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

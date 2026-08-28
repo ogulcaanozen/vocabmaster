@@ -34,3 +34,44 @@ body {
   background: var(--color-surface-lighter);
   border-radius: 4px;
 }
+
+@keyframes quiz-correct-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.015); box-shadow: 0 0 0 4px rgb(34 197 94 / 18%); }
+  100% { transform: scale(1); }
+}
+
+@keyframes quiz-wrong-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+
+@keyframes quiz-feedback-pop {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes quiz-answer-correct {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
+.quiz-correct-pop { animation: quiz-correct-pop 450ms ease-out; }
+.quiz-wrong-shake { animation: quiz-wrong-shake 420ms ease-out; }
+.quiz-feedback-pop { animation: quiz-feedback-pop 250ms ease-out; }
+.quiz-answer-correct { animation: quiz-answer-correct 400ms ease-out; }
+.quiz-answer-wrong { animation: quiz-wrong-shake 420ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .quiz-correct-pop,
+  .quiz-wrong-shake,
+  .quiz-feedback-pop,
+  .quiz-answer-correct,
+  .quiz-answer-wrong {
+    animation: none;
+  }
+}

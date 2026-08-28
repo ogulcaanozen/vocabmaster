@@ -5,6 +5,8 @@ struct OllamaRequest {
     model: String,
     prompt: String,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -20,8 +22,7 @@ pub struct WordInfo {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct WordValidation {
-    pub is_valid: bool,
+pub struct LearningContent {
     pub definition: String,
     pub translation: String,
     pub part_of_speech: String,
@@ -46,11 +47,20 @@ pub async fn ollama_health_check() -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn ollama_generate(model: String, prompt: String) -> Result<String, String> {
+    request_ollama(model, prompt, None).await
+}
+
+async fn request_ollama(
+    model: String,
+    prompt: String,
+    format: Option<String>,
+) -> Result<String, String> {
     let client = reqwest::Client::new();
     let request = OllamaRequest {
         model,
         prompt,
         stream: false,
+        format,
     };
 
     let response = client
@@ -59,6 +69,12 @@ pub async fn ollama_generate(model: String, prompt: String) -> Result<String, St
         .send()
         .await
         .map_err(|e| format!("Failed to connect to Ollama: {}", e))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Ollama returned {status}: {body}"));
+    }
 
     let body: OllamaResponse = response
         .json()
@@ -95,7 +111,7 @@ pub async fn ollama_generate_definition(
         word, native_language
     );
 
-    let response = ollama_generate(model, prompt).await?;
+    let response = request_ollama(model, prompt, Some("json".to_string())).await?;
     let json_str = extract_json(&response).unwrap_or(&response);
 
     serde_json::from_str::<WordInfo>(json_str)
@@ -103,38 +119,36 @@ pub async fn ollama_generate_definition(
 }
 
 #[tauri::command]
-pub async fn ollama_validate_word(
+pub async fn ollama_generate_learning_content(
     model: String,
     word: String,
     native_language: String,
-) -> Result<WordValidation, String> {
+) -> Result<LearningContent, String> {
     let prompt = format!(
-        "I will give you a word. First, determine if \"{}\" is a real English word (not a typo, random letters, or gibberish).\n\
-         If it IS a valid English word:\n\
+        "The English vocabulary term or phrase \"{}\" has already been validated by a dictionary. Do not reject or revalidate it.\n\
          1. Give a clear, simple English definition (1 sentence)\n\
          2. Translate it to {}\n\
-         3. Identify the part of speech (noun, verb, adjective, adverb, etc.)\n\
-         4. Create 3 natural English sentences using the word that clearly demonstrate its meaning in context. Each sentence should be 10-20 words.\n\n\
+         3. Identify the part of speech (noun, verb, adjective, adverb, phrase, etc.)\n\
+         4. Create exactly 3 distinct, natural English sentences using the complete term that clearly demonstrate its meaning. Each sentence should be 10-20 words.\n\n\
          Return ONLY valid JSON with no extra text:\n\
-         {{\"is_valid\": true, \"definition\": \"...\", \"translation\": \"...\", \"part_of_speech\": \"...\", \"sentences\": [\"...\", \"...\", \"...\"]}}\n\n\
-         If it is NOT a valid English word, return ONLY:\n\
-         {{\"is_valid\": false, \"definition\": \"\", \"translation\": \"\", \"part_of_speech\": \"\", \"sentences\": []}}",
+         {{\"definition\": \"...\", \"translation\": \"...\", \"part_of_speech\": \"...\", \"sentences\": [\"...\", \"...\", \"...\"]}}",
         word, native_language
     );
 
-    let response = ollama_generate(model, prompt).await?;
+    let response = request_ollama(model, prompt, Some("json".to_string())).await?;
     let json_str = extract_json(&response).unwrap_or(&response);
 
-    serde_json::from_str::<WordValidation>(json_str)
+    serde_json::from_str::<LearningContent>(json_str)
         .map_err(|e| format!("Failed to parse LLM response: {}. Raw: {}", e, response))
 }
 
 #[tauri::command]
 pub async fn ollama_generate_fill_blank(model: String, word: String) -> Result<String, String> {
     let prompt = format!(
-        "Create a sentence using the word \"{}\" but replace the word with a blank (___). \
-         The sentence should make it clear which word fits in the blank. \
-         Return only the sentence with the blank, nothing else.",
+        "Create one natural English sentence for a vocabulary quiz whose correct answer is exactly \"{}\". \
+         Replace the answer with the exact marker ___ (three underscores). \
+         The output MUST contain ___ exactly once and MUST NOT contain the answer anywhere else. \
+         Return only the sentence, with no quotation marks, label, explanation, or answer.",
         word
     );
     ollama_generate(model, prompt).await

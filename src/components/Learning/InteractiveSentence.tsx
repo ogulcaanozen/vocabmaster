@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getSetting } from '../../lib/database';
 import { normalizeEnglishWord } from '../../lib/englishDictionary';
 import { generateDefinitionWithRetry } from '../../lib/learningContent';
@@ -67,8 +67,24 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
   const [meaning, setMeaning] = useState<WordInfo | null>(null);
   const [meaningError, setMeaningError] = useState(false);
   const [addStatus, setAddStatus] = useState<'idle' | 'adding' | 'confirm' | 'added' | 'failed'>('idle');
-  const hoverTimer = useRef<number | null>(null);
+  const openTimer = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
   const confirmedUnknown = useRef(false);
+
+  const clearOpenTimer = () => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+    openTimer.current = null;
+  };
+
+  const clearCloseTimer = () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  };
+
+  useEffect(() => () => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
 
   const loadMeaning = async () => {
     if (meaning || loading) return;
@@ -93,16 +109,33 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
   };
 
   const openTooltip = () => {
-    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => {
+    clearCloseTimer();
+    if (open) return;
+    clearOpenTimer();
+    openTimer.current = window.setTimeout(() => {
+      openTimer.current = null;
       setOpen(true);
       void loadMeaning();
     }, 250);
   };
 
-  const closeTooltip = () => {
-    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = null;
+  const keepTooltipOpen = () => {
+    clearOpenTimer();
+    clearCloseTimer();
+  };
+
+  const scheduleTooltipClose = () => {
+    clearOpenTimer();
+    clearCloseTimer();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setOpen(false);
+    }, 300);
+  };
+
+  const closeTooltipImmediately = () => {
+    clearOpenTimer();
+    clearCloseTimer();
     setOpen(false);
   };
 
@@ -135,13 +168,14 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
     <span
       className="relative inline-block"
       onMouseEnter={openTooltip}
-      onMouseLeave={closeTooltip}
+      onMouseLeave={scheduleTooltipClose}
       onFocus={() => {
+        keepTooltipOpen();
         setOpen(true);
         void loadMeaning();
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeTooltip();
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeTooltipImmediately();
       }}
       tabIndex={0}
     >
@@ -155,7 +189,11 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
         {text}
       </span>
       {open && (
-        <span className="absolute bottom-full left-1/2 z-50 mb-2 block w-72 -translate-x-1/2 rounded-lg border border-surface-lighter bg-surface p-3 text-left text-sm shadow-2xl">
+        <span
+          className="absolute bottom-full left-1/2 z-50 mb-2 block w-72 -translate-x-1/2 rounded-lg border border-surface-lighter bg-surface p-3 text-left text-sm shadow-2xl"
+          onMouseEnter={keepTooltipOpen}
+          onMouseLeave={scheduleTooltipClose}
+        >
           <span className="flex items-start justify-between gap-3">
             <span>
               <span className="block font-semibold text-text">{normalizedWord}</span>

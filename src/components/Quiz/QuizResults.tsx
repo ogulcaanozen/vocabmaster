@@ -1,8 +1,8 @@
-import { useSessionStore } from '../../stores/sessionStore';
+import { useExerciseStore } from '../../stores/exerciseStore';
 import { QuizResultsPanel } from './QuizResultsPanel';
 
 export function QuizResults() {
-  const { quizAnswers, reset } = useSessionStore();
+  const { answers, returnToSelection } = useExerciseStore();
 
-  return <QuizResultsPanel answers={quizAnswers} onDone={reset} />;
+  return <QuizResultsPanel answers={answers} onDone={returnToSelection} />;
 }

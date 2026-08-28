@@ -4,10 +4,10 @@ import {
   fillMissingWordLearningContent,
   getDueCards,
   getGeneratedSentences,
+  getLearningAvailability,
   getSetting,
   reviewCard,
   saveGeneratedSentences,
-  saveQuizResult,
 } from '../lib/database';
 import {
   generateExampleSentencesWithRetry,
@@ -16,35 +16,27 @@ import {
 import { calculateSrs } from '../lib/srsAlgorithm';
 import type { ReviewRating } from '../lib/srsAlgorithm';
 import type { LearningContent } from '../lib/tauriCommands';
-import { generateQuizQuestions, type QuizQuestion } from '../lib/quizGeneration';
 
-export type SessionPhase = 'idle' | 'learning' | 'preparing_quiz' | 'quiz' | 'results';
+export type SessionPhase = 'idle' | 'loading' | 'learning' | 'empty' | 'complete';
 
 interface SessionState {
   phase: SessionPhase;
   cards: DueCard[];
   currentIndex: number;
+  reviewedCount: number;
   showAnswer: boolean;
   additionalSentences: string[];
   loadingSentences: boolean;
-
-  // Quiz
-  quizQuestions: QuizQuestion[];
-  quizCurrentIndex: number;
-  quizAnswers: { wordId: number; correct: boolean }[];
-  quizSessionId: string;
-  quizPreparationCompleted: number;
-  quizPreparationTotal: number;
-  quizSelectedAnswer: string | null;
-  quizAnswerCorrect: boolean | null;
+  ratingCard: boolean;
+  totalWords: number;
+  dueCardCount: number;
+  nextReview: string | null;
+  error: string | null;
 
   // Actions
   startSession: () => Promise<void>;
   showCardAnswer: () => Promise<void>;
   rateCard: (rating: ReviewRating) => Promise<void>;
-  startQuiz: () => Promise<void>;
-  answerQuiz: (selectedWord: string) => void;
-  nextQuizQuestion: () => void;
   reset: () => void;
 }
 
@@ -52,38 +44,51 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   phase: 'idle',
   cards: [],
   currentIndex: 0,
+  reviewedCount: 0,
   showAnswer: false,
   additionalSentences: [],
   loadingSentences: false,
-  quizQuestions: [],
-  quizCurrentIndex: 0,
-  quizAnswers: [],
-  quizSessionId: '',
-  quizPreparationCompleted: 0,
-  quizPreparationTotal: 0,
-  quizSelectedAnswer: null,
-  quizAnswerCorrect: null,
+  ratingCard: false,
+  totalWords: 0,
+  dueCardCount: 0,
+  nextReview: null,
+  error: null,
 
   startSession: async () => {
-    const sessionSize = parseInt((await getSetting('session_size')) ?? '10');
-    const cards = await getDueCards(sessionSize);
+    set({ phase: 'loading', error: null, ratingCard: false });
+    try {
+      const cards = await getDueCards();
 
-    if (cards.length === 0) {
-      set({ phase: 'idle' });
-      return;
+      if (cards.length === 0) {
+        const availability = await getLearningAvailability();
+        set({
+          phase: 'empty',
+          cards: [],
+          currentIndex: 0,
+          reviewedCount: 0,
+          showAnswer: false,
+          additionalSentences: [],
+          totalWords: availability.total_words,
+          dueCardCount: availability.due_cards,
+          nextReview: availability.next_review,
+        });
+        return;
+      }
+
+      set({
+        phase: 'learning',
+        cards,
+        currentIndex: 0,
+        reviewedCount: 0,
+        showAnswer: false,
+        additionalSentences: [],
+        totalWords: Math.max(get().totalWords, cards.length),
+        dueCardCount: cards.length,
+        nextReview: null,
+      });
+    } catch (error) {
+      set({ phase: 'idle', error: String(error) });
     }
-
-    set({
-      phase: 'learning',
-      cards,
-      currentIndex: 0,
-      showAnswer: false,
-      additionalSentences: [],
-      quizQuestions: [],
-      quizAnswers: [],
-      quizSelectedAnswer: null,
-      quizAnswerCorrect: null,
-    });
   },
 
   showCardAnswer: async () => {
@@ -175,118 +180,76 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   rateCard: async (rating: ReviewRating) => {
-    const { cards, currentIndex, phase } = get();
-    if (phase !== 'learning') return;
+    const { cards, currentIndex, phase, ratingCard, reviewedCount } = get();
+    if (phase !== 'learning' || ratingCard) return;
     const card = cards[currentIndex];
     if (!card) return;
 
-    const nextIndex = currentIndex + 1;
-    const finishingReview = nextIndex >= cards.length;
-    if (finishingReview) {
-      set({
-        phase: 'preparing_quiz',
-        quizPreparationCompleted: 0,
-        quizPreparationTotal: cards.length * 3,
-      });
-    }
+    set({ ratingCard: true, error: null });
+    try {
+      const update = calculateSrs(
+        rating,
+        card.ease_factor,
+        card.interval_days,
+        card.repetitions,
+        card.status,
+      );
+      await reviewCard(
+        card.card_id,
+        update.easeFactor,
+        update.intervalDays,
+        update.repetitions,
+        update.nextReview,
+        update.status,
+      );
 
-    const update = calculateSrs(rating, card.ease_factor, card.interval_days, card.repetitions);
-    await reviewCard(
-      card.card_id,
-      update.easeFactor,
-      update.intervalDays,
-      update.repetitions,
-      update.nextReview,
-      update.status
-    );
+      const nextIndex = currentIndex + 1;
+      const nextReviewedCount = reviewedCount + 1;
+      if (nextIndex < cards.length) {
+        set({
+          currentIndex: nextIndex,
+          reviewedCount: nextReviewedCount,
+          showAnswer: false,
+          additionalSentences: [],
+          loadingSentences: false,
+          ratingCard: false,
+        });
+        return;
+      }
 
-    if (finishingReview) {
-      // Session complete — start quiz
-      await get().startQuiz();
-    } else {
+      const refreshedCards = await getDueCards();
+      if (refreshedCards.length > 0) {
+        set({
+          phase: 'learning',
+          cards: refreshedCards,
+          currentIndex: 0,
+          reviewedCount: nextReviewedCount,
+          showAnswer: false,
+          additionalSentences: [],
+          loadingSentences: false,
+          ratingCard: false,
+          dueCardCount: refreshedCards.length,
+          nextReview: null,
+        });
+        return;
+      }
+
+      const availability = await getLearningAvailability();
       set({
-        currentIndex: nextIndex,
+        phase: 'complete',
+        cards: [],
+        currentIndex: 0,
+        reviewedCount: nextReviewedCount,
         showAnswer: false,
         additionalSentences: [],
+        loadingSentences: false,
+        ratingCard: false,
+        totalWords: availability.total_words,
+        dueCardCount: availability.due_cards,
+        nextReview: availability.next_review,
       });
-    }
-  },
-
-  startQuiz: async () => {
-    const { cards } = get();
-    if (cards.length < 2) {
-      set({ phase: 'results', quizAnswers: [] });
-      return;
-    }
-
-    set({
-      phase: 'preparing_quiz',
-      quizQuestions: [],
-      quizAnswers: [],
-      quizPreparationCompleted: 0,
-      quizPreparationTotal: cards.length * 3,
-      quizSelectedAnswer: null,
-      quizAnswerCorrect: null,
-    });
-    const model = (await getSetting('ollama_model')) ?? 'llama3.1:8b-instruct-q4_K_M';
-    const configuredQuizSize = parseInt((await getSetting('quiz_size')) ?? '30');
-    const quizSize = Number.isFinite(configuredQuizSize) && configuredQuizSize > 0
-      ? Math.min(configuredQuizSize, cards.length * 3)
-      : Math.min(30, cards.length * 3);
-    set({ quizPreparationTotal: quizSize });
-    const questions = await generateQuizQuestions(model, cards, quizSize, (completed) => {
-      set({ quizPreparationCompleted: completed });
-    });
-
-    if (questions.length === 0) {
-      set({ phase: 'results', quizAnswers: [] });
-      return;
-    }
-
-    set({
-      phase: 'quiz',
-      quizQuestions: questions,
-      quizCurrentIndex: 0,
-      quizAnswers: [],
-      quizSessionId: crypto.randomUUID(),
-      quizSelectedAnswer: null,
-      quizAnswerCorrect: null,
-    });
-  },
-
-  answerQuiz: (selectedWord: string) => {
-    const {
-      quizQuestions,
-      quizCurrentIndex,
-      quizAnswers,
-      quizSessionId,
-      quizSelectedAnswer,
-    } = get();
-    if (quizSelectedAnswer !== null) return;
-    const question = quizQuestions[quizCurrentIndex];
-    if (!question) return;
-    const correct = selectedWord === question.correctWord;
-
-    const newAnswers = [...quizAnswers, { wordId: question.wordId, correct }];
-    void saveQuizResult(quizSessionId, question.wordId, correct);
-    set({
-      quizAnswers: newAnswers,
-      quizSelectedAnswer: selectedWord,
-      quizAnswerCorrect: correct,
-    });
-  },
-
-  nextQuizQuestion: () => {
-    const { quizQuestions, quizCurrentIndex, quizSelectedAnswer } = get();
-    if (quizSelectedAnswer === null) return;
-    if (quizCurrentIndex + 1 >= quizQuestions.length) {
-      set({ phase: 'results' });
-    } else {
-      set({
-        quizCurrentIndex: quizCurrentIndex + 1,
-        quizSelectedAnswer: null,
-        quizAnswerCorrect: null,
-      });
+    } catch (error) {
+      set({ ratingCard: false, error: String(error) });
     }
   },
 
@@ -295,15 +258,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       phase: 'idle',
       cards: [],
       currentIndex: 0,
+      reviewedCount: 0,
       showAnswer: false,
       additionalSentences: [],
-      quizQuestions: [],
-      quizCurrentIndex: 0,
-      quizAnswers: [],
-      quizPreparationCompleted: 0,
-      quizPreparationTotal: 0,
-      quizSelectedAnswer: null,
-      quizAnswerCorrect: null,
+      loadingSentences: false,
+      ratingCard: false,
+      dueCardCount: 0,
+      nextReview: null,
+      error: null,
     });
   },
 }));

@@ -7,8 +7,15 @@ import { SessionProgress } from './SessionProgress';
 import { PronunciationButton } from '../Pronunciation/PronunciationButton';
 
 export function FlashCard() {
-  const { cards, currentIndex, showAnswer, additionalSentences, loadingSentences, showCardAnswer } =
-    useSessionStore();
+  const {
+    cards,
+    currentIndex,
+    reviewedCount,
+    showAnswer,
+    additionalSentences,
+    loadingSentences,
+    showCardAnswer,
+  } = useSessionStore();
   const stopPronunciation = usePronunciationStore((state) => state.stop);
 
   const card = cards[currentIndex];
@@ -19,7 +26,10 @@ export function FlashCard() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <SessionProgress current={currentIndex + 1} total={cards.length} />
+      <SessionProgress
+        current={reviewedCount + 1}
+        total={reviewedCount + cards.length - currentIndex}
+      />
 
       <div className="bg-surface rounded-xl border border-surface-lighter">
         {/* Front: Example sentence */}

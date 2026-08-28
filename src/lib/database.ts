@@ -65,7 +65,6 @@ async function runMigrations(db: Database) {
 
   // Default settings (native_language is NOT set here — it's set during first-run setup)
   await db.execute(`INSERT OR IGNORE INTO settings (key, value) VALUES ('ollama_model', 'llama3.1:8b-instruct-q4_K_M')`);
-  await db.execute(`INSERT OR IGNORE INTO settings (key, value) VALUES ('session_size', '10')`);
   await db.execute(`INSERT OR IGNORE INTO settings (key, value) VALUES ('quiz_size', '30')`);
 
   // Fix: update old model name to match installed model
@@ -115,6 +114,12 @@ export interface WordNeedingLearningContent extends Word {
 
 export interface ExerciseWord extends Word {
   example_sentence: string | null;
+}
+
+export interface LearningAvailability {
+  total_words: number;
+  due_cards: number;
+  next_review: string | null;
 }
 
 export async function addWord(word: string, definition?: string, translation?: string, partOfSpeech?: string): Promise<number> {
@@ -212,7 +217,7 @@ export async function fillMissingWordLearningContent(
 
 // ── SRS Operations ──
 
-export async function getDueCards(limit: number): Promise<DueCard[]> {
+export async function getDueCards(): Promise<DueCard[]> {
   const db = await getDb();
   const now = new Date().toISOString();
   return await db.select<DueCard[]>(
@@ -222,10 +227,23 @@ export async function getDueCards(limit: number): Promise<DueCard[]> {
      FROM srs_cards sc
      JOIN words w ON sc.word_id = w.id
      WHERE sc.next_review <= ?
-     ORDER BY sc.status = 'new' DESC, sc.next_review ASC
-     LIMIT ?`,
-    [now, limit]
+     ORDER BY sc.status = 'new' DESC, sc.next_review ASC`,
+    [now]
   );
+}
+
+export async function getLearningAvailability(): Promise<LearningAvailability> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  const [availability] = await db.select<LearningAvailability[]>(
+    `SELECT
+       (SELECT COUNT(*) FROM words) AS total_words,
+       (SELECT COUNT(*) FROM srs_cards WHERE next_review <= ?) AS due_cards,
+       (SELECT MIN(next_review) FROM srs_cards WHERE next_review > ?) AS next_review`,
+    [now, now],
+  );
+
+  return availability ?? { total_words: 0, due_cards: 0, next_review: null };
 }
 
 export async function reviewCard(cardId: number, easeFactor: number, intervalDays: number, repetitions: number, nextReview: string, status: string): Promise<void> {

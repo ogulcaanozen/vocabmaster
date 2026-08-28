@@ -1,23 +1,23 @@
-import { useSessionStore } from '../../stores/sessionStore';
+import { useExerciseStore } from '../../stores/exerciseStore';
 import { QuizQuestionCard } from './QuizQuestionCard';
 
 export function QuizSession() {
   const {
-    quizQuestions,
-    quizCurrentIndex,
-    quizSelectedAnswer,
-    quizAnswerCorrect,
-    answerQuiz,
-    nextQuizQuestion,
-  } = useSessionStore();
+    questions,
+    currentIndex,
+    selectedAnswer,
+    answerCorrect,
+    answerQuestion,
+    nextQuestion,
+  } = useExerciseStore();
   return (
     <QuizQuestionCard
-      questions={quizQuestions}
-      currentIndex={quizCurrentIndex}
-      selectedAnswer={quizSelectedAnswer}
-      answerCorrect={quizAnswerCorrect}
-      onAnswer={answerQuiz}
-      onNext={nextQuizQuestion}
+      questions={questions}
+      currentIndex={currentIndex}
+      selectedAnswer={selectedAnswer}
+      answerCorrect={answerCorrect}
+      onAnswer={answerQuestion}
+      onNext={nextQuestion}
     />
   );
 }

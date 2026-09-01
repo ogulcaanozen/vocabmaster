@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useWordStore } from '../../stores/wordStore';
 import { PronunciationButton } from '../Pronunciation/PronunciationButton';
+import { languageOption } from '../../lib/languages';
+import { useLanguageStore } from '../../stores/languageStore';
 
 export function WordList() {
   const { words, fetchWords, deleteWord, loading } = useWordStore();
   const [search, setSearch] = useState('');
+  const pair = useLanguageStore((state) => state.pair);
+  const translationLanguage = languageOption(pair.translationLanguage);
 
   useEffect(() => {
     fetchWords();
@@ -71,7 +75,9 @@ export function WordList() {
                   <p className="text-text-muted text-sm mt-1">{w.definition}</p>
                 )}
                 {w.translation && (
-                  <p className="text-text-dim text-sm mt-0.5">🇹🇷 {w.translation}</p>
+                  <p className="text-text-dim text-sm mt-0.5">
+                    {translationLanguage.flag} {w.translation}
+                  </p>
                 )}
               </div>
               <button

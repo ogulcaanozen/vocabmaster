@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getSetting, updateSetting } from '../../lib/database';
-import { normalizeEnglishWord } from '../../lib/englishDictionary';
 import { parseGoogleTranslations, type GoogleTranslation } from '../../lib/googleTranslate';
+import {
+  languageOption,
+  languagePairKey,
+  normalizeVocabularyTerm,
+  sameLanguagePair,
+  type LanguagePair,
+} from '../../lib/languages';
 import {
   connectGoogle,
   disconnectGoogle,
@@ -11,11 +17,19 @@ import {
   openGooglePage,
   type GoogleSheetFile,
 } from '../../lib/tauriCommands';
-import { useGoogleImportQueueStore } from '../../stores/googleImportQueueStore';
+import {
+  googleImportKey,
+  useGoogleImportQueueStore,
+} from '../../stores/googleImportQueueStore';
+import { useLanguageStore } from '../../stores/languageStore';
 import { useWordStore } from '../../stores/wordStore';
 
 const PAGE_SIZE = 5;
-const SHEET_ID_SETTING = 'google_translation_sheet_id';
+const LEGACY_SHEET_ID_SETTING = 'google_translation_sheet_id';
+
+function sheetIdSetting(pair: LanguagePair): string {
+  return `${LEGACY_SHEET_ID_SETTING}:${languagePairKey(pair)}`;
+}
 
 function normalizeSheetName(value: string): string {
   return value
@@ -30,14 +44,18 @@ function isLikelyTranslationSheet(sheet: GoogleSheetFile): boolean {
     .some((term) => name.includes(term));
 }
 
-async function readTranslations(spreadsheetId: string): Promise<GoogleTranslation[]> {
+async function readTranslations(
+  spreadsheetId: string,
+  pair: LanguagePair,
+): Promise<GoogleTranslation[]> {
   const sheet = await fetchGoogleSheet(spreadsheetId);
-  return await parseGoogleTranslations(sheet.values);
+  return await parseGoogleTranslations(sheet.values, pair);
 }
 
 async function preferredSheet(
   sheets: GoogleSheetFile[],
   savedSheetId: string | null,
+  pair: LanguagePair,
 ): Promise<{ sheet: GoogleSheetFile; translations: GoogleTranslation[] } | null> {
   const candidates = [
     sheets.find((sheet) => sheet.id === savedSheetId),
@@ -49,7 +67,7 @@ async function preferredSheet(
 
   for (const sheet of uniqueCandidates) {
     try {
-      const translations = await readTranslations(sheet.id);
+      const translations = await readTranslations(sheet.id, pair);
       if (translations.length > 0) return { sheet, translations };
     } catch {
       // A single unreadable candidate should not prevent choosing another translation sheet.
@@ -58,10 +76,12 @@ async function preferredSheet(
   return null;
 }
 
-const FORMAT_ERROR =
-  'This spreadsheet does not match the Google Translate export format. Expected: source language, target language, source text, and translated text in columns A–D.';
-
 export function GoogleTranslatePage() {
+  const pair = useLanguageStore((state) => state.pair);
+  const pairKey = languagePairKey(pair);
+  const learning = languageOption(pair.learningLanguage);
+  const translationLanguage = languageOption(pair.translationLanguage);
+  const formatError = `No ${pair.learningLanguage} → ${pair.translationLanguage} rows were found. The sheet must contain source language, target language, source text, and translated text in columns A–D.`;
   const [connected, setConnected] = useState(false);
   const [sheets, setSheets] = useState<GoogleSheetFile[]>([]);
   const [selectedSheetId, setSelectedSheetId] = useState('');
@@ -87,7 +107,8 @@ export function GoogleTranslatePage() {
     async function initialize() {
       try {
         const [savedSheetId, authStatus] = await Promise.all([
-          getSetting(SHEET_ID_SETTING),
+          getSetting(sheetIdSetting(pair)).then(async (saved) =>
+            saved ?? await getSetting(LEGACY_SHEET_ID_SETTING)),
           getGoogleAuthStatus(),
           fetchWords(),
         ]);
@@ -98,12 +119,12 @@ export function GoogleTranslatePage() {
           const availableSheets = await listGoogleSheets();
           if (!active) return;
           setSheets(availableSheets);
-          const selected = await preferredSheet(availableSheets, savedSheetId);
+          const selected = await preferredSheet(availableSheets, savedSheetId, pair);
           if (!active) return;
           if (selected) {
             setSelectedSheetId(selected.sheet.id);
             setTranslations(selected.translations);
-            await updateSetting(SHEET_ID_SETTING, selected.sheet.id);
+            await updateSetting(sheetIdSetting(pair), selected.sheet.id);
           } else {
             setSelectedSheetId('');
             setTranslations([]);
@@ -120,14 +141,18 @@ export function GoogleTranslatePage() {
     return () => {
       active = false;
     };
-  }, [fetchWords]);
+  }, [fetchWords, pair, pairKey]);
 
   const savedWords = useMemo(
-    () => new Set(words.map((word) => normalizeEnglishWord(word.word))),
-    [words],
+    () => new Set(words.map((word) => normalizeVocabularyTerm(word.word, pair.learningLanguage))),
+    [pair.learningLanguage, words],
   );
   const pageCount = Math.max(1, Math.ceil(translations.length / PAGE_SIZE));
   const visibleTranslations = translations.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const visibleImportQueue = importQueue.filter((item) => sameLanguagePair(item.languagePair, pair));
+  const visibleActiveImport = activeImport && sameLanguagePair(activeImport.languagePair, pair)
+    ? activeImport
+    : null;
   const likelySheets = sheets.filter(isLikelyTranslationSheet);
   const otherSheets = sheets.filter((sheet) => !isLikelyTranslationSheet(sheet));
 
@@ -139,10 +164,10 @@ export function GoogleTranslatePage() {
       setConnected(true);
       const availableSheets = await listGoogleSheets();
       setSheets(availableSheets);
-      const selected = await preferredSheet(availableSheets, null);
+      const selected = await preferredSheet(availableSheets, null, pair);
       if (selected) {
         setSelectedSheetId(selected.sheet.id);
-        await updateSetting(SHEET_ID_SETTING, selected.sheet.id);
+        await updateSetting(sheetIdSetting(pair), selected.sheet.id);
         setTranslations(selected.translations);
       } else {
         setSelectedSheetId('');
@@ -174,14 +199,14 @@ export function GoogleTranslatePage() {
     setSyncing(true);
     setError(null);
     try {
-      const imported = await readTranslations(spreadsheetId);
+      const imported = await readTranslations(spreadsheetId, pair);
       setTranslations(imported);
       setPage(0);
       if (imported.length === 0) {
-        setError(FORMAT_ERROR);
+        setError(formatError);
         return;
       }
-      await updateSetting(SHEET_ID_SETTING, spreadsheetId);
+      await updateSetting(sheetIdSetting(pair), spreadsheetId);
     } catch (caught) {
       setError(String(caught));
     } finally {
@@ -196,10 +221,10 @@ export function GoogleTranslatePage() {
     try {
       const availableSheets = await listGoogleSheets();
       setSheets(availableSheets);
-      const imported = await readTranslations(selectedSheetId);
+      const imported = await readTranslations(selectedSheetId, pair);
       setTranslations(imported);
       setPage(0);
-      if (imported.length === 0) setError(FORMAT_ERROR);
+      if (imported.length === 0) setError(formatError);
     } catch (caught) {
       setError(String(caught));
     } finally {
@@ -208,8 +233,7 @@ export function GoogleTranslatePage() {
   };
 
   const handleAdd = (translation: GoogleTranslation) => {
-    if (!translation.englishText) return;
-    const key = normalizeEnglishWord(translation.englishText);
+    const key = googleImportKey(translation.learningText, translation.languagePair);
     const status = statusByKey[key];
     const allowUnknown = status === 'needs_confirmation'
       || (status === 'failed' && allowUnknownByKey[key] === true);
@@ -227,6 +251,9 @@ export function GoogleTranslatePage() {
           <h2 className="text-2xl font-bold mb-1">Google Translate</h2>
           <p className="text-text-dim text-sm">
             Import words from the Google Sheet created by Translate’s “Export to Google Sheets” action.
+          </p>
+          <p className="mt-2 text-sm font-medium text-primary-light">
+            Showing {learning.flag} {pair.learningLanguage} → {translationLanguage.flag} {pair.translationLanguage} only
           </p>
         </div>
         {connected && (
@@ -315,21 +342,21 @@ export function GoogleTranslatePage() {
             )}
           </section>
 
-          {(activeImport || importQueue.length > 0) && (
+          {(visibleActiveImport || visibleImportQueue.length > 0) && (
             <section className="rounded-xl border border-primary/30 bg-primary/10 p-4">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold text-primary-light">Import queue</h3>
                 <span className="text-xs text-text-muted">
-                  {importQueue.length + (activeImport ? 1 : 0)} remaining
+                  {visibleImportQueue.length + (visibleActiveImport ? 1 : 0)} remaining
                 </span>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
-                {activeImport && (
+                {visibleActiveImport && (
                   <span className="rounded-full bg-primary px-3 py-1 text-xs text-white">
-                    Adding “{activeImport.word}”…
+                    Adding “{visibleActiveImport.word}”…
                   </span>
                 )}
-                {importQueue.slice(0, 4).map((item) => (
+                {visibleImportQueue.slice(0, 4).map((item) => (
                   <span
                     key={item.key}
                     className="rounded-full bg-surface-light px-3 py-1 text-xs text-text-muted"
@@ -337,9 +364,9 @@ export function GoogleTranslatePage() {
                     Queued: “{item.word}”
                   </span>
                 ))}
-                {importQueue.length > 4 && (
+                {visibleImportQueue.length > 4 && (
                   <span className="px-2 py-1 text-xs text-text-dim">
-                    +{importQueue.length - 4} more
+                    +{visibleImportQueue.length - 4} more
                   </span>
                 )}
               </div>
@@ -356,16 +383,15 @@ export function GoogleTranslatePage() {
               </div>
 
               {visibleTranslations.map((translation) => {
-                const alreadySaved = translation.englishText
-                  ? savedWords.has(normalizeEnglishWord(translation.englishText))
-                  : false;
-                const wordKey = translation.englishText
-                  ? normalizeEnglishWord(translation.englishText)
-                  : '';
-                const importStatus = wordKey ? statusByKey[wordKey] : undefined;
+                const alreadySaved = savedWords.has(normalizeVocabularyTerm(
+                  translation.learningText,
+                  pair.learningLanguage,
+                ));
+                const wordKey = googleImportKey(translation.learningText, translation.languagePair);
+                const importStatus = statusByKey[wordKey];
                 const needsConfirmation = importStatus === 'needs_confirmation';
                 const isPending = importStatus === 'queued' || importStatus === 'adding';
-                const importError = wordKey ? errorByKey[wordKey] : undefined;
+                const importError = errorByKey[wordKey];
                 return (
                   <article key={translation.id} className="rounded-xl bg-surface-light p-4">
                     <div className="flex items-center justify-between gap-4">
@@ -383,7 +409,7 @@ export function GoogleTranslatePage() {
                         <span className="shrink-0 rounded-lg bg-success/15 px-3 py-2 text-xs font-medium text-success">
                           Already in your vocabulary
                         </span>
-                      ) : translation.englishText ? (
+                      ) : (
                         <button
                           type="button"
                           onClick={() => handleAdd(translation)}
@@ -404,12 +430,8 @@ export function GoogleTranslatePage() {
                               ? 'Add anyway'
                               : importStatus === 'failed'
                                 ? 'Retry'
-                              : `Add “${translation.englishText}”`}
+                              : `Add “${translation.learningText}”`}
                         </button>
-                      ) : (
-                        <span className="max-w-48 text-right text-xs text-warning">
-                          Could not identify which side is English
-                        </span>
                       )}
                     </div>
                     {needsConfirmation && (
@@ -445,7 +467,8 @@ export function GoogleTranslatePage() {
             </section>
           ) : selectedSheetId && !syncing ? (
             <div className="rounded-xl border border-dashed border-surface-lighter py-12 text-center text-text-dim">
-              No English translation rows matching the four-column export format were found.
+              No {pair.learningLanguage} → {pair.translationLanguage} rows matching the
+              four-column export format were found. Reverse-direction rows are hidden.
             </div>
           ) : null}
         </>

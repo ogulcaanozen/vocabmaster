@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { normalizeEnglishWord } from '../lib/englishDictionary';
 import type { GoogleTranslation } from '../lib/googleTranslate';
+import { languagePairKey, normalizeVocabularyTerm, type LanguagePair } from '../lib/languages';
 import { useWordStore } from './wordStore';
 
 export type GoogleImportStatus =
@@ -15,6 +15,7 @@ export interface GoogleImportQueueItem {
   word: string;
   translation?: string;
   allowUnknown: boolean;
+  languagePair: LanguagePair;
 }
 
 interface GoogleImportQueueState {
@@ -35,10 +36,11 @@ export const useGoogleImportQueueStore = create<GoogleImportQueueState>((set, ge
   allowUnknownByKey: {},
 
   enqueueTranslation: (translation, allowUnknown = false) => {
-    if (!translation.englishText) return;
-
-    const word = normalizeEnglishWord(translation.englishText);
-    const key = word;
+    const word = normalizeVocabularyTerm(
+      translation.learningText,
+      translation.languagePair.learningLanguage,
+    );
+    const key = googleImportKey(word, translation.languagePair);
     const state = get();
     const isPending = state.active?.key === key
       || state.queue.some((item) => item.key === key);
@@ -49,6 +51,7 @@ export const useGoogleImportQueueStore = create<GoogleImportQueueState>((set, ge
       word,
       translation: translation.appTranslation?.trim() || undefined,
       allowUnknown,
+      languagePair: translation.languagePair,
     };
     const nextErrors = { ...state.errorByKey };
     delete nextErrors[key];
@@ -76,6 +79,7 @@ export const useGoogleImportQueueStore = create<GoogleImportQueueState>((set, ge
     const result = await useWordStore.getState().addWord(next.word, {
       allowUnknown: next.allowUnknown,
       translation: next.translation,
+      languagePair: next.languagePair,
     });
     const latest = get();
     const nextErrors = { ...latest.errorByKey };
@@ -99,3 +103,7 @@ export const useGoogleImportQueueStore = create<GoogleImportQueueState>((set, ge
     void get().processNext();
   },
 }));
+
+export function googleImportKey(word: string, pair: LanguagePair): string {
+  return `${languagePairKey(pair)}:${normalizeVocabularyTerm(word, pair.learningLanguage)}`;
+}

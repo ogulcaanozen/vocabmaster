@@ -38,28 +38,48 @@ export async function checkOllama(): Promise<boolean> {
   return await invoke<boolean>('ollama_health_check');
 }
 
-export async function generateSentence(model: string, word: string): Promise<string> {
-  return await invoke<string>('ollama_generate_sentence', { model, word });
+export async function generateSentence(
+  model: string,
+  word: string,
+  learningLanguage: string,
+): Promise<string> {
+  return await invoke<string>('ollama_generate_sentence', { model, word, learningLanguage });
 }
 
-export async function generateDefinition(model: string, word: string, nativeLanguage: string): Promise<WordInfo> {
-  return await invoke<WordInfo>('ollama_generate_definition', { model, word, nativeLanguage });
+export async function generateDefinition(
+  model: string,
+  word: string,
+  learningLanguage: string,
+  translationLanguage: string,
+): Promise<WordInfo> {
+  return await invoke<WordInfo>('ollama_generate_definition', {
+    model,
+    word,
+    learningLanguage,
+    translationLanguage,
+  });
 }
 
 export async function generateLearningContent(
   model: string,
   word: string,
-  nativeLanguage: string,
+  learningLanguage: string,
+  translationLanguage: string,
 ): Promise<LearningContent> {
   return await invoke<LearningContent>('ollama_generate_learning_content', {
     model,
     word,
-    nativeLanguage,
+    learningLanguage,
+    translationLanguage,
   });
 }
 
-export async function generateFillBlank(model: string, word: string): Promise<string> {
-  return await invoke<string>('ollama_generate_fill_blank', { model, word });
+export async function generateFillBlank(
+  model: string,
+  word: string,
+  learningLanguage: string,
+): Promise<string> {
+  return await invoke<string>('ollama_generate_fill_blank', { model, word, learningLanguage });
 }
 
 export async function getGoogleAuthStatus(): Promise<GoogleAuthStatus> {

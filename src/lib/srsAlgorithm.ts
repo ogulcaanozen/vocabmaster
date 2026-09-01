@@ -29,6 +29,27 @@ function atInterval(now: Date, intervalDays: number): string {
   return new Date(now.getTime() + intervalDays * 86_400_000).toISOString();
 }
 
+function matureReviewIntervals(previousInterval: number, ease: number): {
+  hard: number;
+  good: number;
+  easy: number;
+} {
+  const hard = Math.max(
+    previousInterval + 1,
+    Math.round(previousInterval * HARD_MULTIPLIER),
+  );
+  const good = Math.max(
+    hard + 1,
+    Math.round(previousInterval * ease),
+  );
+  const easy = Math.max(
+    5,
+    good + 1,
+    Math.round(previousInterval * ease * EASY_BONUS),
+  );
+  return { hard, good, easy };
+}
+
 export function calculateSrs(
   rating: ReviewRating,
   currentEase: number,
@@ -73,38 +94,32 @@ export function calculateSrs(
   }
 
   const previousInterval = reviewInterval(currentInterval);
+  const matureIntervals = matureReviewIntervals(previousInterval, ease);
   if (rating === 'hard') {
-    const intervalDays = Math.max(previousInterval + 1, Math.round(previousInterval * HARD_MULTIPLIER));
     return {
       easeFactor: Math.max(ease - 0.15, MIN_EASE),
-      intervalDays,
+      intervalDays: matureIntervals.hard,
       repetitions: repetitions + 1,
-      nextReview: atInterval(now, intervalDays),
+      nextReview: atInterval(now, matureIntervals.hard),
       status: 'review',
     };
   }
 
-  const goodInterval = Math.max(previousInterval + 1, Math.round(previousInterval * ease));
   if (rating === 'good') {
     return {
       easeFactor: ease,
-      intervalDays: goodInterval,
+      intervalDays: matureIntervals.good,
       repetitions: repetitions + 1,
-      nextReview: atInterval(now, goodInterval),
+      nextReview: atInterval(now, matureIntervals.good),
       status: 'review',
     };
   }
 
-  const intervalDays = Math.max(
-    5,
-    goodInterval + 1,
-    Math.round(previousInterval * ease * EASY_BONUS),
-  );
   return {
     easeFactor: ease + 0.15,
-    intervalDays,
+    intervalDays: matureIntervals.easy,
     repetitions: repetitions + 1,
-    nextReview: atInterval(now, intervalDays),
+    nextReview: atInterval(now, matureIntervals.easy),
     status: 'review',
   };
 }

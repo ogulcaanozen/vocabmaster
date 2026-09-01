@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getDb } from '../../lib/database';
+import { languagePairKey } from '../../lib/languages';
+import { useLanguageStore } from '../../stores/languageStore';
 
 interface Stats {
   totalWords: number;
@@ -12,23 +14,38 @@ interface Stats {
 
 export function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
+  const pair = useLanguageStore((state) => state.pair);
+  const pairKey = languagePairKey(pair);
 
   useEffect(() => {
     async function loadStats() {
       const db = await getDb();
 
-      const [totalRow] = await db.select<{ count: number }[]>('SELECT COUNT(*) as count FROM words');
+      const pairParams = [pair.learningLanguage, pair.translationLanguage];
+      const [totalRow] = await db.select<{ count: number }[]>(
+        'SELECT COUNT(*) as count FROM words WHERE learning_language = ? AND translation_language = ?',
+        pairParams,
+      );
       const [newRow] = await db.select<{ count: number }[]>(
-        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'new'"
+        `SELECT COUNT(*) as count FROM srs_cards sc JOIN words w ON w.id = sc.word_id
+         WHERE sc.status = 'new' AND w.learning_language = ? AND w.translation_language = ?`,
+        pairParams,
       );
       const [learningRow] = await db.select<{ count: number }[]>(
-        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'learning'"
+        `SELECT COUNT(*) as count FROM srs_cards sc JOIN words w ON w.id = sc.word_id
+         WHERE sc.status = 'learning' AND w.learning_language = ? AND w.translation_language = ?`,
+        pairParams,
       );
       const [reviewRow] = await db.select<{ count: number }[]>(
-        "SELECT COUNT(*) as count FROM srs_cards WHERE status = 'review'"
+        `SELECT COUNT(*) as count FROM srs_cards sc JOIN words w ON w.id = sc.word_id
+         WHERE sc.status = 'review' AND w.learning_language = ? AND w.translation_language = ?`,
+        pairParams,
       );
       const [quizRow] = await db.select<{ total: number; correct: number }[]>(
-        'SELECT COUNT(*) as total, SUM(CASE WHEN correct THEN 1 ELSE 0 END) as correct FROM quiz_results'
+        `SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN qr.correct THEN 1 ELSE 0 END), 0) as correct
+         FROM quiz_results qr JOIN words w ON w.id = qr.word_id
+         WHERE w.learning_language = ? AND w.translation_language = ?`,
+        pairParams,
       );
 
       setStats({
@@ -42,7 +59,7 @@ export function Dashboard() {
     }
 
     void loadStats();
-  }, []);
+  }, [pair.learningLanguage, pair.translationLanguage, pairKey]);
 
   if (!stats) return <div className="p-8 text-text-dim">Loading stats...</div>;
 
@@ -70,11 +87,11 @@ export function Dashboard() {
       </div>
 
       <div className="bg-surface rounded-xl border border-surface-lighter p-6">
-        <h3 className="text-lg font-semibold mb-4">Quiz Performance</h3>
+        <h3 className="text-lg font-semibold mb-4">Exercise Performance</h3>
         <div className="flex items-center gap-6">
           <div className="text-4xl font-bold text-primary-light">{stats.quizAccuracy}%</div>
           <div className="text-text-muted text-sm">
-            accuracy across {stats.totalQuizzes} questions
+            accuracy across {stats.totalQuizzes} exercise questions
           </div>
         </div>
         {stats.totalQuizzes > 0 && (

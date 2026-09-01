@@ -5,18 +5,25 @@ import {
   addWord as dbAddWord,
   deleteWord as dbDeleteWord,
   getCustomEnglishWords,
+  getLanguagePair,
   getSetting,
   getWordsWithSrs,
   saveGeneratedSentences,
 } from '../lib/database';
 import { isKnownEnglishWord, normalizeEnglishWord } from '../lib/englishDictionary';
 import { generateLearningContentWithRetry } from '../lib/learningContent';
+import {
+  normalizeVocabularyTerm,
+  sameLanguagePair,
+  type LanguagePair,
+} from '../lib/languages';
 
 export type AddWordResult = 'added' | 'needs_confirmation' | 'failed';
 
 export interface AddWordOptions {
   allowUnknown?: boolean;
   translation?: string;
+  languagePair?: LanguagePair;
 }
 
 interface WordState {
@@ -26,6 +33,7 @@ interface WordState {
   fetchWords: () => Promise<void>;
   addWord: (word: string, options?: AddWordOptions) => Promise<AddWordResult>;
   deleteWord: (wordId: number) => Promise<void>;
+  resetForLanguagePair: () => void;
   clearError: () => void;
 }
 
@@ -37,8 +45,14 @@ export const useWordStore = create<WordState>((set, get) => ({
   fetchWords: async () => {
     set({ loading: true, error: null });
     try {
-      const words = await getWordsWithSrs();
-      set({ words, loading: false });
+      const requestedPair = await getLanguagePair();
+      const words = await getWordsWithSrs(requestedPair);
+      const currentPair = await getLanguagePair();
+      if (sameLanguagePair(requestedPair, currentPair)) {
+        set({ words, loading: false });
+      } else {
+        set({ loading: false });
+      }
     } catch (e) {
       set({ error: String(e), loading: false });
     }
@@ -48,11 +62,19 @@ export const useWordStore = create<WordState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const { allowUnknown = false, translation } = options;
-      const normalizedWord = normalizeEnglishWord(word);
-      const [isDictionaryWord, customWords] = await Promise.all([
-        isKnownEnglishWord(normalizedWord),
-        getCustomEnglishWords(),
-      ]);
+      const languagePair = options.languagePair ?? await getLanguagePair();
+      const normalizedWord = normalizeVocabularyTerm(word, languagePair.learningLanguage);
+      if (!normalizedWord || !/\p{L}/u.test(normalizedWord)) {
+        throw new Error('Enter a word or phrase containing letters.');
+      }
+
+      const isEnglish = languagePair.learningLanguage === 'English';
+      const [isDictionaryWord, customWords] = isEnglish
+        ? await Promise.all([
+          isKnownEnglishWord(normalizeEnglishWord(normalizedWord)),
+          getCustomEnglishWords(),
+        ])
+        : [true, []];
       const isCustomWord = customWords.some(
         (customWord) => normalizeEnglishWord(customWord) === normalizedWord,
       );
@@ -66,15 +88,12 @@ export const useWordStore = create<WordState>((set, get) => ({
 
       // Ollama generates learning content only. Dictionary membership is the validity check.
       try {
-        const [model, language] = await Promise.all([
-          getSetting('ollama_model'),
-          getSetting('native_language'),
-        ]);
+        const model = await getSetting('ollama_model');
 
         generatedContent = await generateLearningContentWithRetry(
           model ?? 'llama3.1:8b-instruct-q4_K_M',
           normalizedWord,
-          language ?? 'Turkish',
+          languagePair,
         );
       } catch {
         // The word can still be saved when Ollama is unavailable.
@@ -85,13 +104,14 @@ export const useWordStore = create<WordState>((set, get) => ({
         generatedContent?.definition,
         translation?.trim() || generatedContent?.translation,
         generatedContent?.part_of_speech,
+        languagePair,
       );
 
       if (generatedContent) {
         await saveGeneratedSentences(wordId, generatedContent.sentences);
       }
 
-      if (!isDictionaryWord && !isCustomWord && allowUnknown) {
+      if (isEnglish && !isDictionaryWord && !isCustomWord && allowUnknown) {
         await addCustomEnglishWord(normalizedWord);
       }
 
@@ -111,6 +131,8 @@ export const useWordStore = create<WordState>((set, get) => ({
       set({ error: String(e) });
     }
   },
+
+  resetForLanguagePair: () => set({ words: [], loading: false, error: null }),
 
   clearError: () => set({ error: null }),
 }));

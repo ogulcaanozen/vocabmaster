@@ -5,6 +5,7 @@ import { InteractiveSentence } from './InteractiveSentence';
 import { ReviewButtons } from './ReviewButtons';
 import { SessionProgress } from './SessionProgress';
 import { PronunciationButton } from '../Pronunciation/PronunciationButton';
+import { languageOption } from '../../lib/languages';
 
 export function FlashCard() {
   const {
@@ -38,6 +39,12 @@ export function FlashCard() {
           <p className="text-text-dim text-xs uppercase tracking-wider mb-4 pr-10">
             What does this word mean?
           </p>
+          <div className="mb-4 flex flex-wrap items-baseline gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-text-dim">
+              Target
+            </span>
+            <span className="text-2xl font-bold text-primary-light">{card.word}</span>
+          </div>
           <p className="text-xl leading-relaxed">
             {card.example_sentence ? (
               <InteractiveSentence sentence={card.example_sentence} highlightTerm={card.word} />
@@ -79,7 +86,9 @@ export function FlashCard() {
             {card.translation && (
               <div>
                 <p className="text-text-dim text-xs uppercase tracking-wider mb-1">Translation</p>
-                <p className="text-text text-lg">🇹🇷 {card.translation}</p>
+              <p className="text-text text-lg">
+                {languageOption(card.translation_language).flag} {card.translation}
+              </p>
               </div>
             )}
 

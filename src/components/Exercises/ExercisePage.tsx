@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { QuizQuestion } from '../../lib/quizGeneration';
+import type { SpellingQuestion } from '../../lib/spellingExercise';
 import { useExerciseStore } from '../../stores/exerciseStore';
 import { QuizQuestionCard } from '../Quiz/QuizQuestionCard';
 import { QuizResultsPanel } from '../Quiz/QuizResultsPanel';
+import { ExerciseTypeChooser } from './ExerciseTypeChooser';
+import { UnscrambleQuestionCard } from './UnscrambleQuestionCard';
 
 const PAGE_SIZE = 25;
 
@@ -15,10 +19,14 @@ function formatAddedDate(value: string): string {
 export function ExercisePage() {
   const {
     phase,
+    exerciseType,
     words,
+    decks,
     loadingWords,
     error,
     selectedWordIds,
+    selectionSource,
+    selectedDeckId,
     preparationCompleted,
     preparationTotal,
     questions,
@@ -28,7 +36,10 @@ export function ExercisePage() {
     answerCorrect,
     loadWords,
     toggleWord,
+    setSelectionSource,
+    selectDeck,
     clearSelection,
+    continueToExerciseType,
     startExercise,
     answerQuestion,
     nextQuestion,
@@ -41,12 +52,30 @@ export function ExercisePage() {
   }, [loadWords]);
 
   const selectedIds = useMemo(() => new Set(selectedWordIds), [selectedWordIds]);
+  const selectedDeck = decks.find((deck) => deck.id === selectedDeckId) ?? null;
   const pageCount = Math.max(1, Math.ceil(words.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const visibleWords = words.slice(
     currentPage * PAGE_SIZE,
     (currentPage + 1) * PAGE_SIZE,
   );
+  const fillBlankQuestions = questions.filter(
+    (question): question is QuizQuestion => question.type === 'fill_blank',
+  );
+  const spellingQuestions = questions.filter(
+    (question): question is SpellingQuestion => question.type === 'unscramble',
+  );
+
+  if (phase === 'choose_type') {
+    return (
+      <ExerciseTypeChooser
+        selectedCount={selectedWordIds.length}
+        error={error}
+        onSelect={(type) => void startExercise(type)}
+        onBack={returnToSelection}
+      />
+    );
+  }
 
   if (phase === 'preparing') {
     const percentage = preparationTotal > 0
@@ -84,14 +113,25 @@ export function ExercisePage() {
     return (
       <div className="p-8">
         <h2 className="text-2xl font-bold mb-6">Exercises</h2>
-        <QuizQuestionCard
-          questions={questions}
-          currentIndex={currentIndex}
-          selectedAnswer={selectedAnswer}
-          answerCorrect={answerCorrect}
-          onAnswer={answerQuestion}
-          onNext={nextQuestion}
-        />
+        {exerciseType === 'unscramble' ? (
+          <UnscrambleQuestionCard
+            questions={spellingQuestions}
+            currentIndex={currentIndex}
+            selectedAnswer={selectedAnswer}
+            answerCorrect={answerCorrect}
+            onAnswer={answerQuestion}
+            onNext={nextQuestion}
+          />
+        ) : (
+          <QuizQuestionCard
+            questions={fillBlankQuestions}
+            currentIndex={currentIndex}
+            selectedAnswer={selectedAnswer}
+            answerCorrect={answerCorrect}
+            onAnswer={answerQuestion}
+            onNext={nextQuestion}
+          />
+        )}
       </div>
     );
   }
@@ -102,7 +142,7 @@ export function ExercisePage() {
         <QuizResultsPanel
           answers={answers}
           onDone={returnToSelection}
-          title="Exercise Complete!"
+          title={exerciseType === 'unscramble' ? 'Spelling Exercise Complete!' : 'Exercise Complete!'}
           doneLabel="Back to word selection"
         />
       </div>
@@ -115,7 +155,7 @@ export function ExercisePage() {
         <div>
           <h2 className="text-2xl font-bold mb-1">Exercises</h2>
           <p className="text-text-dim text-sm">
-            Choose the vocabulary you want to practise, then start a fill-in-the-blank exercise.
+            Choose words manually or practise an entire saved deck, then select an exercise type.
           </p>
         </div>
         <div className="shrink-0 rounded-xl border border-surface-lighter bg-surface px-4 py-3 text-right">
@@ -124,9 +164,41 @@ export function ExercisePage() {
         </div>
       </div>
 
+      <div className="inline-flex rounded-xl border border-surface-lighter bg-surface p-1">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectionSource('words');
+            setPage(0);
+          }}
+          className={`rounded-lg px-5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+            selectionSource === 'words'
+              ? 'bg-primary text-white'
+              : 'text-text-muted hover:bg-surface-light hover:text-text'
+          }`}
+        >
+          Choose words
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectionSource('deck')}
+          className={`rounded-lg px-5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+            selectionSource === 'deck'
+              ? 'bg-primary text-white'
+              : 'text-text-muted hover:bg-surface-light hover:text-text'
+          }`}
+        >
+          Use a deck
+        </button>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-text-muted">
-          Newest words first · 25 words per page
+          {selectionSource === 'words'
+            ? 'Newest words first · 25 words per page'
+            : selectedDeck
+              ? `${selectedDeck.name} · ${selectedDeck.word_count} words`
+              : 'Select one saved deck to practise all of its words'}
         </p>
         <div className="flex items-center gap-2">
           {selectedWordIds.length > 0 && (
@@ -140,11 +212,11 @@ export function ExercisePage() {
           )}
           <button
             type="button"
-            onClick={() => void startExercise()}
+            onClick={continueToExerciseType}
             disabled={selectedWordIds.length < 2}
             className="rounded-lg bg-primary px-5 py-2.5 font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
-            Start exercise
+            Continue
           </button>
         </div>
       </div>
@@ -155,8 +227,49 @@ export function ExercisePage() {
         </p>
       )}
 
-      {loadingWords && words.length === 0 ? (
+      {loadingWords && words.length === 0 && decks.length === 0 ? (
         <div className="py-16 text-center text-text-dim">Loading your vocabulary…</div>
+      ) : selectionSource === 'deck' ? (
+        decks.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-surface-lighter py-16 text-center text-text-dim">
+            Create a deck with at least two words in the Decks section first.
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-4">
+            {decks.map((deck) => {
+              const selected = selectedDeckId === deck.id;
+              const usable = deck.word_count >= 2;
+              return (
+                <button
+                  key={deck.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => void selectDeck(deck.id)}
+                  className={`relative min-h-32 rounded-xl border p-5 text-left transition-all cursor-pointer ${
+                    selected
+                      ? 'border-success bg-success/20 ring-2 ring-success/40'
+                      : 'border-surface-lighter bg-surface hover:border-primary hover:bg-surface-light'
+                  }`}
+                >
+                  {selected && (
+                    <span className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-success text-sm font-bold text-white">
+                      ✓
+                    </span>
+                  )}
+                  <span className="block pr-8 text-base font-semibold text-text">{deck.name}</span>
+                  <span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                    usable ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'
+                  }`}>
+                    {deck.word_count} {deck.word_count === 1 ? 'word' : 'words'}
+                  </span>
+                  {!usable && (
+                    <span className="mt-3 block text-xs text-warning">Needs at least two words</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )
       ) : words.length === 0 ? (
         <div className="rounded-xl border border-dashed border-surface-lighter py-16 text-center text-text-dim">
           Add some vocabulary before starting an exercise.

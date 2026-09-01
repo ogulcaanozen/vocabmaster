@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getSetting } from '../../lib/database';
-import { normalizeEnglishWord } from '../../lib/englishDictionary';
+import { normalizeVocabularyTerm, type LanguagePair } from '../../lib/languages';
+import { areVocabularyTermVariants, findVocabularyTermMatches } from '../../lib/vocabularyTermMatching';
 import { generateDefinitionWithRetry } from '../../lib/learningContent';
 import type { WordInfo } from '../../lib/tauriCommands';
 import { useWordStore } from '../../stores/wordStore';
+import { useLanguageStore } from '../../stores/languageStore';
 
 const DEFAULT_MODEL = 'llama3.1:8b-instruct-q4_K_M';
 const WORD_PATTERN_SOURCE = String.raw`\p{L}+(?:['’-]\p{L}+)*`;
@@ -21,46 +23,60 @@ interface SentenceSection {
   highlighted: boolean;
 }
 
-function escapeRegularExpression(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function sentenceSections(sentence: string, highlightTerm?: string): SentenceSection[] {
+function sentenceSections(
+  sentence: string,
+  highlightTerm: string | undefined,
+  languagePair: LanguagePair,
+): SentenceSection[] {
   if (!highlightTerm?.trim()) return [{ text: sentence, highlighted: false }];
-  const pattern = new RegExp(`(${escapeRegularExpression(highlightTerm)})`, 'giu');
-  return sentence.split(pattern).filter(Boolean).map((text) => ({
-    text,
-    highlighted: normalizeEnglishWord(text) === normalizeEnglishWord(highlightTerm),
-  }));
+  const matches = findVocabularyTermMatches(sentence, highlightTerm, languagePair.learningLanguage);
+  if (matches.length === 0) return [{ text: sentence, highlighted: false }];
+
+  const sections: SentenceSection[] = [];
+  let cursor = 0;
+  for (const match of matches) {
+    if (match.start > cursor) {
+      sections.push({ text: sentence.slice(cursor, match.start), highlighted: false });
+    }
+    sections.push({ text: sentence.slice(match.start, match.end), highlighted: true });
+    cursor = match.end;
+  }
+  if (cursor < sentence.length) {
+    sections.push({ text: sentence.slice(cursor), highlighted: false });
+  }
+  return sections;
 }
 
-async function lookupMeaning(word: string): Promise<WordInfo> {
-  const cached = meaningCache.get(word);
+async function lookupMeaning(word: string, languagePair: LanguagePair): Promise<WordInfo> {
+  const cacheKey = `${languagePair.learningLanguage}:${languagePair.translationLanguage}:${word}`;
+  const cached = meaningCache.get(cacheKey);
   if (cached) return await cached;
 
-  const request = Promise.all([
-    getSetting('ollama_model'),
-    getSetting('native_language'),
-  ]).then(([model, nativeLanguage]) =>
+  const request = getSetting('ollama_model').then((model) =>
     generateDefinitionWithRetry(
       model ?? DEFAULT_MODEL,
       word,
-      nativeLanguage ?? 'Turkish',
+      languagePair,
     ),
   );
-  meaningCache.set(word, request);
-  request.catch(() => meaningCache.delete(word));
+  meaningCache.set(cacheKey, request);
+  request.catch(() => meaningCache.delete(cacheKey));
   return await request;
 }
 
 function InteractiveWord({ text, highlighted }: { text: string; highlighted: boolean }) {
-  const normalizedWord = normalizeEnglishWord(text);
+  const languagePair = useLanguageStore((state) => state.pair);
+  const normalizedWord = normalizeVocabularyTerm(text, languagePair.learningLanguage);
   const words = useWordStore((state) => state.words);
   const addWord = useWordStore((state) => state.addWord);
   const storeError = useWordStore((state) => state.error);
   const savedWord = useMemo(
-    () => words.find((word) => normalizeEnglishWord(word.word) === normalizedWord),
-    [normalizedWord, words],
+    () => words.find((word) => areVocabularyTermVariants(
+      word.word,
+      normalizedWord,
+      languagePair.learningLanguage,
+    )),
+    [languagePair.learningLanguage, normalizedWord, words],
   );
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -100,7 +116,7 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
     setLoading(true);
     setMeaningError(false);
     try {
-      setMeaning(await lookupMeaning(normalizedWord));
+      setMeaning(await lookupMeaning(normalizedWord, languagePair));
     } catch {
       setMeaningError(true);
     } finally {
@@ -147,6 +163,7 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
     const result = await addWord(normalizedWord, {
       allowUnknown,
       translation: meaning?.translation || undefined,
+      languagePair,
     });
     if (result === 'needs_confirmation') setAddStatus('confirm');
     else if (result === 'added') setAddStatus('added');
@@ -233,9 +250,10 @@ function InteractiveWord({ text, highlighted }: { text: string; highlighted: boo
 }
 
 export function InteractiveSentence({ sentence, highlightTerm = '' }: InteractiveSentenceProps) {
-  return sentenceSections(sentence, highlightTerm).flatMap((section, sectionIndex) =>
+  const languagePair = useLanguageStore((state) => state.pair);
+  return sentenceSections(sentence, highlightTerm, languagePair).flatMap((section, sectionIndex) =>
     section.text.split(WORD_SPLIT_PATTERN).map((part, partIndex) => {
-      const normalizedPart = normalizeEnglishWord(part);
+      const normalizedPart = normalizeVocabularyTerm(part, languagePair.learningLanguage);
       const key = `${sectionIndex}:${partIndex}:${normalizedPart}`;
       if (!WORD_ONLY_PATTERN.test(part)) return <span key={key}>{part}</span>;
       return <InteractiveWord key={key} text={part} highlighted={section.highlighted} />;

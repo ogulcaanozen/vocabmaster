@@ -4,9 +4,11 @@ export interface QuizSourceWord {
   id: number;
   word: string;
   example_sentence: string | null;
+  learning_language: 'English' | 'Turkish';
 }
 
 export interface QuizQuestion {
+  type: 'fill_blank';
   sentence: string;
   correctWord: string;
   options: string[];
@@ -31,6 +33,7 @@ export async function generateQuizQuestions(
       const sentence = await generateValidatedFillBlankWithRetry(
         model,
         source.word,
+        source.learning_language,
         source.example_sentence,
       );
       const distractors = allWords
@@ -38,6 +41,7 @@ export async function generateQuizQuestions(
         .sort(() => Math.random() - 0.5)
         .slice(0, 3);
       questions.push({
+        type: 'fill_blank',
         sentence,
         correctWord: source.word,
         options: [...distractors, source.word].sort(() => Math.random() - 0.5),

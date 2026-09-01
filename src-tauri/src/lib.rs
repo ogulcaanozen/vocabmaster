@@ -4,6 +4,7 @@ mod tts;
 
 use std::sync::Mutex;
 use tauri::Manager;
+use tauri_plugin_sql::{Migration, MigrationKind};
 
 static OLLAMA_PROCESS: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
@@ -56,8 +57,19 @@ fn stop_ollama() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let database_migrations = vec![Migration {
+        version: 2026082801,
+        description: "add_language_pairs_to_vocabulary",
+        sql: include_str!("../migrations/2026082801_language_pairs.sql"),
+        kind: MigrationKind::Up,
+    }];
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_sql::Builder::new().build())
+        .plugin(
+            tauri_plugin_sql::Builder::new()
+                .add_migrations("sqlite:vocabmaster.db", database_migrations)
+                .build(),
+        )
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

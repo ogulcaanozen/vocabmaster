@@ -1,4 +1,9 @@
-import { normalizeEnglishWord } from './englishDictionary';
+import {
+  identifySupportedLanguage,
+  languagePairKey,
+  normalizeVocabularyTerm,
+  type LanguagePair,
+} from './languages';
 
 export interface GoogleTranslation {
   id: string;
@@ -6,24 +11,9 @@ export interface GoogleTranslation {
   targetLanguage: string;
   sourceText: string;
   translatedText: string;
-  englishText: string | null;
-  appTranslation: string | null;
-}
-
-const ENGLISH_LABELS = new Set([
-  'en', 'english', 'ingilizce', 'anglais', 'englisch', 'ingles', 'inglese',
-]);
-
-function normalizeLabel(value: string): string {
-  return value
-    .trim()
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLocaleLowerCase('en-US');
-}
-
-function isEnglish(value: string): boolean {
-  return ENGLISH_LABELS.has(normalizeLabel(value));
+  learningText: string;
+  appTranslation: string;
+  languagePair: LanguagePair;
 }
 
 function looksLikeHeader(row: string[]): boolean {
@@ -34,7 +24,12 @@ function looksLikeHeader(row: string[]): boolean {
   );
 }
 
-function parseRow(row: string[]): Omit<GoogleTranslation, 'id' | 'englishText' | 'appTranslation'> | null {
+type ParsedTranslation = Pick<
+  GoogleTranslation,
+  'sourceLanguage' | 'targetLanguage' | 'sourceText' | 'translatedText'
+>;
+
+function parseRow(row: string[]): ParsedTranslation | null {
   const cells = row.map((cell) => cell.trim());
   if (cells.length < 4 || cells.slice(0, 4).some((cell) => !cell) || looksLikeHeader(cells)) {
     return null;
@@ -42,7 +37,7 @@ function parseRow(row: string[]): Omit<GoogleTranslation, 'id' | 'englishText' |
 
   // Google Translate exports each row as:
   // source language | target language | source text | translated text
-  if (isEnglish(cells[0]) || isEnglish(cells[1])) {
+  if (identifySupportedLanguage(cells[0]) || identifySupportedLanguage(cells[1])) {
     return {
       sourceLanguage: cells[0],
       targetLanguage: cells[1],
@@ -52,7 +47,7 @@ function parseRow(row: string[]): Omit<GoogleTranslation, 'id' | 'englishText' |
   }
 
   // Retain support for older sheets that put the language labels last.
-  if (isEnglish(cells[2]) || isEnglish(cells[3])) {
+  if (identifySupportedLanguage(cells[2]) || identifySupportedLanguage(cells[3])) {
     return {
       sourceLanguage: cells[2],
       targetLanguage: cells[3],
@@ -64,39 +59,36 @@ function parseRow(row: string[]): Omit<GoogleTranslation, 'id' | 'englishText' |
   return null;
 }
 
-async function identifyEnglishSide(
-  translation: Omit<GoogleTranslation, 'id' | 'englishText' | 'appTranslation'>,
-): Promise<{ englishText: string | null; appTranslation: string | null }> {
-  if (isEnglish(translation.sourceLanguage)) {
-    return {
-      englishText: normalizeEnglishWord(translation.sourceText),
-      appTranslation: translation.translatedText,
-    };
-  }
-  if (isEnglish(translation.targetLanguage)) {
-    return {
-      englishText: normalizeEnglishWord(translation.translatedText),
-      appTranslation: translation.sourceText,
-    };
-  }
-
-  return { englishText: null, appTranslation: null };
-}
-
-export async function parseGoogleTranslations(rows: string[][]): Promise<GoogleTranslation[]> {
-  const translations = await Promise.all(
-    rows.map(async (row, index) => {
+export async function parseGoogleTranslations(
+  rows: string[][],
+  languagePair: LanguagePair,
+): Promise<GoogleTranslation[]> {
+  const translations = rows.map((row, index) => {
       const parsed = parseRow(row);
       if (!parsed || !parsed.sourceText || !parsed.translatedText) return null;
-      const englishSide = await identifyEnglishSide(parsed);
-      if (!englishSide.englishText) return null;
+
+      const sourceLanguage = identifySupportedLanguage(parsed.sourceLanguage);
+      const targetLanguage = identifySupportedLanguage(parsed.targetLanguage);
+      if (
+        sourceLanguage !== languagePair.learningLanguage
+        || targetLanguage !== languagePair.translationLanguage
+      ) {
+        return null;
+      }
+
+      const learningText = normalizeVocabularyTerm(
+        parsed.sourceText,
+        languagePair.learningLanguage,
+      );
+      if (!learningText) return null;
       return {
         ...parsed,
-        ...englishSide,
-        id: `${index}:${normalizeEnglishWord(parsed.sourceText)}:${normalizeEnglishWord(parsed.translatedText)}`,
+        learningText,
+        appTranslation: parsed.translatedText.trim(),
+        languagePair,
+        id: `${languagePairKey(languagePair)}:${index}:${learningText}`,
       };
-    }),
-  );
+    });
 
   return translations.filter((translation): translation is GoogleTranslation => translation !== null);
 }

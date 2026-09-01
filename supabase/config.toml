@@ -1,0 +1,4 @@
+project_id = "gabengttxvzgvrlfrsro"
+
+[functions.username-login]
+verify_jwt = false

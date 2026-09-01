@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { useWordStore } from '../../stores/wordStore';
+import { useLanguageStore } from '../../stores/languageStore';
 
 export function AddWordForm() {
   const [word, setWord] = useState('');
   const [unknownWord, setUnknownWord] = useState<string | null>(null);
   const { addWord, loading, error, clearError } = useWordStore();
+  const pair = useLanguageStore((state) => state.pair);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = word.trim().toLowerCase();
+    const trimmed = word.trim();
     if (!trimmed) return;
 
     const result = await addWord(trimmed);
@@ -41,7 +43,7 @@ export function AddWordForm() {
             setUnknownWord(null);
             clearError();
           }}
-          placeholder="Type a word to add..."
+          placeholder={`Type a ${pair.learningLanguage} word to add…`}
           className="flex-1 bg-surface-light border border-surface-lighter rounded-lg px-4 py-3 text-text placeholder-text-dim focus:outline-none focus:border-primary transition-colors"
           disabled={loading}
         />

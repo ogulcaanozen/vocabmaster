@@ -2,12 +2,15 @@
 
 VocabMaster is a local-first desktop vocabulary-learning application. It combines AI-generated definitions, translations, and example sentences with an Anki-style spaced-repetition system, selectable fill-in-the-blank exercises, Google Translate spreadsheet imports, and offline neural pronunciation.
 
-The learning database, dictionary validation, speech synthesis, and language model workflow run locally. A network connection is only required for the optional Google Translate import and for downloading/installing development dependencies or Ollama models.
+The app remains fully usable offline: SQLite, dictionary validation, speech synthesis, and the language-model workflow all run locally. An optional Supabase account synchronizes the vocabulary library and progress between computers whenever a network connection is available.
 
 ## Features
 
-- Add English words, phrases, contractions, and hyphenated compounds manually.
-- Reject likely nonsense with an offline SCOWL dictionary, with an **Add anyway** option for valid rare terms.
+- Choose whether to learn English from Turkish or Turkish from English in **Settings**.
+- Keep vocabulary, review schedules, exercises, imports, and statistics isolated by learning direction.
+- Create an account and privately synchronize words, examples, SRS progress, exercise results, and safe preferences through Supabase.
+- Add words, phrases, contractions, and hyphenated compounds manually in the active learning language.
+- Reject likely English nonsense with an offline SCOWL dictionary, with an **Add anyway** option for valid rare terms.
 - Normalize imported vocabulary such as `to live`, smart apostrophes, Unicode dashes, and repeated whitespace.
 - Generate a definition, native-language translation, part of speech, and three example sentences through a local Ollama model.
 - Import saved Google Translate entries from an exported Google Sheet using Google OAuth.
@@ -15,7 +18,9 @@ The learning database, dictionary validation, speech synthesis, and language mod
 - Review every currently due card with **Again**, **Hard**, **Good**, and **Easy** spaced-repetition ratings.
 - Automatically recheck for cards that became due when the current learning queue is exhausted.
 - Browse all learned words with translations, examples, and pronunciation when no review is due.
-- Build exercises from any selected vocabulary, with 25 words shown per selection page.
+- Create, name, rename, and delete language-specific decks, and add or remove their words at any time.
+- Build exercises from manually selected vocabulary or an entire saved deck.
+- Choose between contextual fill-in-the-blank questions and drag-and-drop word unscrambling.
 - Validate every AI-generated fill-in-the-blank question and fall back to a saved example sentence when possible.
 - Show correct/incorrect answer feedback before advancing to the next exercise question.
 - Hover or focus words inside examples and questions to see their meaning and add them to the learning list.
@@ -26,7 +31,7 @@ The learning database, dictionary validation, speech synthesis, and language mod
 
 ### 1. First run
 
-Choose your native language. VocabMaster uses it when the local language model creates translations.
+Choose the language you want to learn and the language used for translations. English and Turkish are currently available.
 
 Make sure [Ollama](https://ollama.com/) is installed and that the default model is available:
 
@@ -38,9 +43,9 @@ VocabMaster checks the local Ollama server at `http://localhost:11434` and attem
 
 ### 2. Add vocabulary
 
-Open **Words**, type an English term, and choose **Add Word**.
+Open **Words**, type a term in the active learning language, and choose **Add Word**. Change the active direction from **Settings** at any time. Each direction has its own vocabulary and SRS progress; switching back restores the words and schedule for that pair.
 
-The entry is normalized and checked against the bundled dictionary before it reaches the language model. For example:
+English entries are normalized and checked against the bundled dictionary before they reach the language model. Turkish entries use language-aware Unicode normalization but do not yet have a bundled offline dictionary. For example:
 
 | Entered value | Normalized value |
 | --- | --- |
@@ -64,7 +69,9 @@ Google does not provide an API for reading the Saved list directly. VocabMaster 
 4. In VocabMaster, open **Google Translate** and choose **Sign in with Google**.
 5. Approve the read-only permissions in the browser.
 6. Select the translation spreadsheet and choose **Refresh**.
-7. Add any displayed English entry. Already-saved words are marked instead of showing another Add button.
+7. Add any displayed entry. Already-saved words are marked instead of showing another Add button.
+
+The importer strictly follows the active direction. For example, **learning English with Turkish translations** displays only English → Turkish rows; reverse Turkish → English rows remain hidden until the direction is switched in **Settings**.
 
 Imports use the same normalization, dictionary validation, AI enrichment, example generation, and duplicate checks as manual additions. VocabMaster processes queued imports sequentially.
 
@@ -87,11 +94,18 @@ When the loaded queue is finished, VocabMaster immediately queries the database 
 
 Quizzes do not start automatically from Learn. Use the separate **Exercises** page whenever you want to practise.
 
-### 5. Run an exercise
+### 5. Create and manage decks
 
-Open **Exercises**, select at least two words, and choose **Start Exercise**. Selection is visually highlighted and remains available across the paginated 5 × 5 word grid.
+Open **Decks** and choose **Create deck**. Enter a unique name for the active language pair, then select words from the paginated 5 × 5 grid. At least two words are required when the deck is first created.
 
-While the local model prepares questions, the app displays generation progress. Each question must contain exactly one `___` blank, must not reveal the answer, and must contain enough surrounding context. Invalid model output is retried and may be replaced with a validated blank made from a saved example sentence.
+Select any existing deck to rename it or change its membership. A saved deck may temporarily contain zero or one word while it is being reorganized, but it cannot start an exercise until it contains at least two words. Decks are isolated by learning direction and are included in cloud synchronization.
+
+### 6. Run an exercise
+
+Open **Exercises** and choose a vocabulary source. **Choose words** provides the paginated 5 × 5 manual-selection grid; **Use a deck** selects all words in one saved deck. At least two words are required in either case. Choose **Continue**, then select one of two exercise modes:
+
+- **Fill in the Blank** uses sentence context and multiple-choice answers. While the local model prepares questions, the app displays generation progress. Each question must contain exactly one `___` blank, must not reveal the answer, and must contain enough context. Invalid output is retried and may be replaced with a validated blank made from a saved example.
+- **Unscramble the Word** presents the selected word's letters in a shuffled bank. Drag letters into the answer slots—or click them to place/remove them—then check the spelling. Spaces, apostrophes, and hyphens remain fixed so only letters must be ordered.
 
 After answering:
 
@@ -101,12 +115,22 @@ After answering:
 
 Results are saved locally and included in **Stats**.
 
-### 6. Explore sentences and pronunciation
+### 7. Explore sentences and pronunciation
 
 - Choose the sound button on word cards or learning cards to hear the Bella voice.
 - Hover or keyboard-focus a word in an example or exercise sentence to load its meaning.
 - Move into the popup and choose **Add** to put an unfamiliar word into the normal vocabulary pipeline.
 - When no card is due, use **Browse All Words** to review translations, examples, and pronunciation without changing SRS scheduling.
+
+### 8. Back up and restore with cloud sync
+
+Open **Account** and either create an account or sign in. New accounts require a unique, case-insensitive username as well as an email and password. Email confirmation is required; after confirming, return to VocabMaster and sign in with either the email address or username. Accounts created before username support can claim one from the signed-in Account page.
+
+SQLite remains the live offline database. While signed in, VocabMaster automatically performs a two-way sync of vocabulary, review progress, exercise history, decks, and portable preferences after local changes, when connectivity returns, at startup, and once per minute. **Sync now** is available for an immediate refresh. The Supabase session is kept in the app's webview storage and refreshed automatically, so reopening the app does not require another sign-in unless the session is revoked or the user signs out.
+
+The first successful sync binds that local library to the account. Signing out leaves local data intact; signing into a different account cannot upload the bound library. This prevents vocabulary from one person being copied into another person's cloud account on a shared computer.
+
+If Supabase briefly rejects a freshly issued session with `JWT issued at future`, VocabMaster retries the idempotent sync with jittered backoff. This is a transient Auth/Data API clock mismatch on the hosted service; local data remains available and the normal one-minute sync cycle continues.
 
 ## Run from source
 
@@ -142,6 +166,29 @@ pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+### Supabase setup
+
+The checked-in desktop configuration uses the project's public Supabase URL and publishable key. The publishable key is intentionally safe to distribute because every table is protected by Row-Level Security; never add a service-role key or database password to the app.
+
+Before cloud sync is used for the first time:
+
+1. Open the Supabase project dashboard and choose **SQL Editor**.
+2. Run every SQL file in `supabase/migrations` in filename order, including `2026090103_decks.sql`.
+3. Keep **Authentication → Providers → Email** enabled. Confirmation email is recommended.
+4. Link the Supabase CLI and deploy the server-side username resolver:
+
+   ```bash
+   pnpm dlx supabase login
+   pnpm dlx supabase link --project-ref gabengttxvzgvrlfrsro
+   pnpm dlx supabase functions deploy username-login --no-verify-jwt
+   ```
+
+5. Build or reopen VocabMaster, then use **Account** to create the first user.
+
+The function is intentionally server-side: it resolves a username to the private Auth email and attempts password authentication without returning that email to an unauthenticated desktop client. Function responses use one generic invalid-credentials message, so callers cannot use login errors to discover username/email pairs.
+
+Self-hosted builds can override the checked-in public client configuration by copying `.env.example` to `.env.local` and changing `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. `.env.local` is gitignored.
+
 ### Optional Google OAuth setup for self-built binaries
 
 Distributed binaries can contain the developer's OAuth configuration, so end users only need to click **Sign in with Google**. For a self-built binary using a different Google Cloud project:
@@ -157,7 +204,7 @@ Distributed binaries can contain the developer's OAuth configuration, so end use
 
 ## Architecture and system design
 
-VocabMaster uses a Tauri desktop shell with a React frontend. TypeScript owns presentation and learning orchestration; Rust owns native and security-sensitive integrations. SQLite is the source of truth for vocabulary, scheduling, generated examples, settings, and exercise results.
+VocabMaster uses a Tauri desktop shell with a React frontend. TypeScript owns presentation, learning orchestration, authentication, and synchronization; Rust owns native and security-sensitive integrations. SQLite is the offline source of truth and immediate working copy. Supabase is an optional per-user replica used for backup and multi-computer synchronization.
 
 ```mermaid
 flowchart LR
@@ -165,6 +212,12 @@ flowchart LR
     Stores --> Services[TypeScript domain services]
     Services --> SQL[Tauri SQL plugin]
     SQL --> DB[(Local SQLite database)]
+    Services --> Sync[Offline-first sync service]
+    Sync --> Auth[Supabase Auth]
+    Sync --> Cloud[(Supabase Postgres + RLS)]
+    Stores --> Login[Username login Edge Function]
+    Login --> Auth
+    Login --> Cloud
     Services --> IPC[Tauri invoke commands]
     IPC --> Rust[Rust backend]
     Rust --> Ollama[Local Ollama server]
@@ -174,9 +227,9 @@ flowchart LR
 
 ### Frontend layers
 
-- **Components** render Words, Learn, Exercises, Google Translate, Stats, reusable quiz UI, interactive sentences, and pronunciation controls.
-- **Zustand stores** hold feature state and asynchronous workflows for words, learning sessions, exercises, Google import queues, and audio playback.
-- **Domain services** normalize and validate English terms, serialize/retry model requests, validate fill-in-the-blank output, calculate SRS schedules, parse Google export rows, and expose database operations.
+- **Components** render Words, Decks, Learn, Exercises, Google Translate, Stats, Account, reusable quiz UI, interactive sentences, and pronunciation controls.
+- **Zustand stores** hold feature state and asynchronous workflows for words, decks, learning sessions, exercises, Google import queues, account sessions, cloud sync, and audio playback.
+- **Domain services** normalize terms according to the active language, validate English terms, serialize/retry model requests, validate fill-in-the-blank output, calculate SRS schedules, strictly parse Google rows for the active direction, expose pair-filtered database operations, and merge local/cloud records.
 - **Tauri command wrappers** provide typed TypeScript calls into Rust for Ollama, OAuth, Google APIs, and speech synthesis.
 
 ### Native backend
@@ -219,11 +272,10 @@ This second query is important: a card rated Again early in a long session can b
 #### Generate an exercise
 
 ```text
-Selected word IDs
-  -> load words and saved examples
-  -> serialize Ollama question generation
-  -> validate/retry/fallback
-  -> present shuffled choices
+Manually selected word IDs or all word IDs from one deck
+  -> choose fill-in-the-blank or unscramble mode
+  -> fill blank: generate with Ollama, validate/retry/fallback, present choices
+  -> unscramble: create unique letter tiles, shuffle them, preserve separators
   -> persist per-question result
   -> aggregate local statistics
 ```
@@ -244,17 +296,34 @@ Sound button
 
 | Table | Responsibility |
 | --- | --- |
-| `words` | Normalized vocabulary, definitions, translations, part of speech, and creation time |
+| `words` | Normalized vocabulary, definitions, translations, part of speech, learning/translation languages, and creation time |
 | `srs_cards` | Ease factor, interval, repetitions, status, and next/last review times |
 | `generated_content` | AI-generated example sentences associated with words |
-| `quiz_results` | Per-question correctness and session identifiers |
-| `settings` | Native language, Ollama model, quiz size, selected Google sheet, and personal dictionary additions |
+| `quiz_results` | Per-question correctness, exercise type, and session identifiers |
+| `decks` | Named, language-specific deck metadata and synchronization identity |
+| `deck_words` | Many-to-many membership between decks and vocabulary words |
+| `settings` | Active learning/translation language pair, Ollama model, quiz size, pair-specific Google sheet, and personal dictionary additions |
+| `sync_tombstones` | Offline word and deck deletions waiting to be propagated to Supabase |
+
+### Supabase data model
+
+| Table | Responsibility |
+| --- | --- |
+| `vocab_items` | Per-user word snapshots containing definitions, translations, examples, and SRS state |
+| `quiz_events` | Immutable per-user exercise results linked to synchronized words |
+| `decks` | Per-user deck names and synchronized vocabulary UUID memberships |
+| `user_preferences` | A deliberately limited set of portable preferences; device credentials are excluded |
+| `profiles` | Private account-to-username mapping with a case-insensitive unique username constraint |
+
+Every per-user table has Row-Level Security enabled and forced. Separate read, insert, update, and delete policies require `auth.uid() = user_id`. Local and remote timestamps use last-write-wins merging, while soft-deletion records propagate removals made offline.
 
 ### Privacy and external boundaries
 
-- Vocabulary and progress are stored in a local SQLite database.
+- Vocabulary and progress are always stored in local SQLite and are copied to Supabase only after the user signs in.
+- Supabase Row-Level Security limits every cloud row to its authenticated owner. The app contains only a public publishable key and never a service-role key.
+- Google OAuth client secrets, refresh tokens, and device-local Ollama settings are excluded from Supabase synchronization.
 - Dictionary validation and pronunciation work offline.
-- Definitions, translations, examples, hover meanings, and exercises use the locally running Ollama model.
+- Definitions, translations, examples, hover meanings, and fill-in-the-blank exercises use the locally running Ollama model. Word unscrambling is generated entirely in the frontend.
 - Google is contacted only when the Google Translate import is connected or refreshed.
 - OAuth requests only `spreadsheets.readonly` and `drive.metadata.readonly`.
 - The refresh token is stored in the operating system's per-user application configuration directory and removed on disconnect.
@@ -272,6 +341,10 @@ Sound button
 | **Zustand 5** | Feature stores and asynchronous workflow state |
 | **SQLite** | Local persistence for words, examples, SRS state, settings, and exercise results |
 | **Tauri SQL plugin** | Safe frontend access to the app's SQLite database |
+| **Supabase Auth** | Email/password sign-up, email confirmation, persistent sessions, and token refresh |
+| **Supabase Postgres + Row-Level Security** | Free hosted backup and per-user cross-device synchronization |
+| **Supabase Edge Functions** | Private username-to-email resolution before password authentication |
+| **supabase-js** | Auth session handling and typed PostgREST access from the desktop frontend |
 | **Ollama** | Local model hosting and generation API |
 | **Llama 3.1 8B Instruct Q4_K_M** | Default LLM for definitions, native-language translations, parts of speech, example sentences, hover meanings, and fill-in-the-blank questions |
 | **SCOWL v2** | Bundled offline English dictionary used to block likely nonsense before AI generation |
@@ -299,6 +372,9 @@ src-tauri/
   src/               Rust native integrations
   resources/tts/     Bundled KittenTTS model and eSpeak NG data
   tauri.conf.json    Desktop and bundle configuration
+supabase/
+  migrations/        Cloud schema, RLS policies, profiles, decks, and username constraints
+  functions/         Server-side username login resolver
 docs/
   google-translate-import.md
 ```

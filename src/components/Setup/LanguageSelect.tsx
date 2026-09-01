@@ -1,28 +1,20 @@
 import { useState } from 'react';
-import { updateSetting } from '../../lib/database';
-
-const languages = [
-  { code: 'Turkish', label: 'Türkçe', flag: '🇹🇷' },
-  { code: 'German', label: 'Deutsch', flag: '🇩🇪' },
-  { code: 'Spanish', label: 'Español', flag: '🇪🇸' },
-  { code: 'French', label: 'Français', flag: '🇫🇷' },
-  { code: 'Russian', label: 'Русский', flag: '🇷🇺' },
-  { code: 'Japanese', label: '日本語', flag: '🇯🇵' },
-  { code: 'English', label: 'English', flag: '🇬🇧' },
-];
+import { LANGUAGE_OPTIONS, type SupportedLanguage } from '../../lib/languages';
+import { useLanguageStore } from '../../stores/languageStore';
 
 interface LanguageSelectProps {
   onComplete: () => void;
 }
 
 export function LanguageSelect({ onComplete }: LanguageSelectProps) {
-  const [selected, setSelected] = useState<string | null>(null);
+  const [learningLanguage, setLearningLanguage] = useState<SupportedLanguage>('English');
+  const [translationLanguage, setTranslationLanguage] = useState<SupportedLanguage>('Turkish');
   const [saving, setSaving] = useState(false);
+  const savePair = useLanguageStore((state) => state.savePair);
 
   const handleContinue = async () => {
-    if (!selected) return;
     setSaving(true);
-    await updateSetting('native_language', selected);
+    await savePair({ learningLanguage, translationLanguage });
     setSaving(false);
     onComplete();
   };
@@ -33,33 +25,52 @@ export function LanguageSelect({ onComplete }: LanguageSelectProps) {
         <div className="text-center space-y-3">
           <h1 className="text-4xl font-bold text-primary-light">VocabMaster</h1>
           <p className="text-text-muted">
-            Welcome! Select your native language so we can show you translations.
+            Choose what you want to learn and which language should explain it.
           </p>
         </div>
 
-        <div className="space-y-2">
-          {languages.map((lang) => (
-            <button
-              key={lang.code}
-              onClick={() => setSelected(lang.code)}
-              className={`w-full flex items-center gap-4 px-5 py-4 rounded-xl text-left transition-all cursor-pointer ${
-                selected === lang.code
-                  ? 'bg-primary/20 border-2 border-primary ring-2 ring-primary/30'
-                  : 'bg-surface border-2 border-surface-lighter hover:border-surface-lighter hover:bg-surface-light'
-              }`}
+        <div className="space-y-4 rounded-xl border border-surface-lighter bg-surface p-5">
+          <label className="block">
+            <span className="mb-2 block text-sm text-text-muted">Language I am learning</span>
+            <select
+              value={learningLanguage}
+              onChange={(event) => {
+                const value = event.target.value as SupportedLanguage;
+                setLearningLanguage(value);
+                if (value === translationLanguage) {
+                  setTranslationLanguage(value === 'English' ? 'Turkish' : 'English');
+                }
+              }}
+              className="w-full rounded-lg border border-surface-lighter bg-surface-light px-4 py-3 text-text"
             >
-              <span className="text-2xl">{lang.flag}</span>
-              <div>
-                <div className="font-semibold text-text">{lang.label}</div>
-                <div className="text-text-dim text-sm">{lang.code}</div>
-              </div>
-            </button>
-          ))}
+              {LANGUAGE_OPTIONS.map((language) => (
+                <option key={language.code} value={language.code}>{language.flag} {language.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-2 block text-sm text-text-muted">Translate meanings into</span>
+            <select
+              value={translationLanguage}
+              onChange={(event) => {
+                const value = event.target.value as SupportedLanguage;
+                setTranslationLanguage(value);
+                if (value === learningLanguage) {
+                  setLearningLanguage(value === 'English' ? 'Turkish' : 'English');
+                }
+              }}
+              className="w-full rounded-lg border border-surface-lighter bg-surface-light px-4 py-3 text-text"
+            >
+              {LANGUAGE_OPTIONS.map((language) => (
+                <option key={language.code} value={language.code}>{language.flag} {language.label}</option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <button
           onClick={handleContinue}
-          disabled={!selected || saving}
+          disabled={saving}
           className="w-full bg-primary hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed text-white py-4 rounded-xl font-semibold text-lg transition-colors cursor-pointer"
         >
           {saving ? 'Saving...' : 'Continue'}

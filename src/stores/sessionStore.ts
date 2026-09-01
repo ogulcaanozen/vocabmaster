@@ -4,6 +4,7 @@ import {
   fillMissingWordLearningContent,
   getDueCards,
   getGeneratedSentences,
+  getLanguagePair,
   getLearningAvailability,
   getSetting,
   reviewCard,
@@ -13,6 +14,7 @@ import {
   generateExampleSentencesWithRetry,
   generateLearningContentWithRetry,
 } from '../lib/learningContent';
+import { sentenceContainsVocabularyTerm } from '../lib/vocabularyTermMatching';
 import { calculateSrs } from '../lib/srsAlgorithm';
 import type { ReviewRating } from '../lib/srsAlgorithm';
 import type { LearningContent } from '../lib/tauriCommands';
@@ -57,10 +59,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   startSession: async () => {
     set({ phase: 'loading', error: null, ratingCard: false });
     try {
-      const cards = await getDueCards();
+      const languagePair = await getLanguagePair();
+      const cards = await getDueCards(languagePair);
 
       if (cards.length === 0) {
-        const availability = await getLearningAvailability();
+        const availability = await getLearningAvailability(languagePair);
         set({
           phase: 'empty',
           cards: [],
@@ -105,23 +108,30 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     try {
       const saved = await getGeneratedSentences(card.id);
-      savedSentences = [...new Set(saved.map((item) => item.sentence.trim()).filter(Boolean))];
+      savedSentences = [...new Set(saved.map((item) => item.sentence.trim()).filter(Boolean))]
+        .filter((sentence) => sentenceContainsVocabularyTerm(
+          sentence,
+          card.word,
+          card.learning_language,
+        ));
     } catch {
       // Generate and persist replacements below when saved content cannot be read.
     }
 
     const model = (await getSetting('ollama_model')) ?? 'llama3.1:8b-instruct-q4_K_M';
-    const nativeLanguage = await getSetting('native_language');
+    const languagePair = {
+      learningLanguage: card.learning_language,
+      translationLanguage: card.translation_language,
+    };
     const missingExamples = Math.max(0, 3 - savedSentences.length);
     if (missingExamples > 0 || !card.definition || !card.translation || !card.part_of_speech) {
       let newlyGenerated: string[] = [];
-      if (nativeLanguage) {
-        try {
-          generatedContent = await generateLearningContentWithRetry(
-            model,
-            card.word,
-            nativeLanguage,
-          );
+      try {
+        generatedContent = await generateLearningContentWithRetry(
+          model,
+          card.word,
+          languagePair,
+        );
           await fillMissingWordLearningContent(
             card.id,
             generatedContent.definition,
@@ -131,9 +141,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           newlyGenerated = generatedContent.sentences
             .filter((sentence) => !savedSentences.includes(sentence))
             .slice(0, missingExamples);
-        } catch {
-          // Fall back to independently generated sentences below.
-        }
+      } catch {
+        // Fall back to independently generated sentences below.
       }
 
       if (newlyGenerated.length < missingExamples) {
@@ -145,6 +154,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
               card.word,
               missingExamples - newlyGenerated.length,
               excluded,
+              card.learning_language,
             )),
           );
         } catch {
@@ -163,7 +173,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
     }
 
-    const exampleSentence = card.example_sentence ?? savedSentences[0] ?? null;
+    const currentExample = card.example_sentence?.trim();
+    const exampleSentence = currentExample && sentenceContainsVocabularyTerm(
+      currentExample,
+      card.word,
+      card.learning_language,
+    )
+      ? currentExample
+      : savedSentences[0] ?? null;
     const updatedCards = [...cards];
     updatedCards[currentIndex] = {
       ...card,
@@ -217,7 +234,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         return;
       }
 
-      const refreshedCards = await getDueCards();
+      const languagePair = {
+        learningLanguage: card.learning_language,
+        translationLanguage: card.translation_language,
+      };
+      const refreshedCards = await getDueCards(languagePair);
       if (refreshedCards.length > 0) {
         set({
           phase: 'learning',
@@ -234,7 +255,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         return;
       }
 
-      const availability = await getLearningAvailability();
+      const availability = await getLearningAvailability(languagePair);
       set({
         phase: 'complete',
         cards: [],

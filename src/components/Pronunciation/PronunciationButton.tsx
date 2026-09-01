@@ -1,4 +1,5 @@
 import { pronunciationKey, usePronunciationStore } from '../../stores/pronunciationStore';
+import { useLanguageStore } from '../../stores/languageStore';
 
 interface PronunciationButtonProps {
   word: string;
@@ -31,6 +32,7 @@ function SpeakerIcon({ playing }: { playing: boolean }) {
 }
 
 export function PronunciationButton({ word, className = '' }: PronunciationButtonProps) {
+  const learningLanguage = useLanguageStore((state) => state.pair.learningLanguage);
   const key = pronunciationKey(word);
   const activeKey = usePronunciationStore((state) => state.activeKey);
   const status = usePronunciationStore((state) => state.status);
@@ -45,6 +47,10 @@ export function PronunciationButton({ word, className = '' }: PronunciationButto
     : playing
       ? `Stop pronunciation for ${word}`
       : `Pronounce ${word}`;
+
+  // KittenTTS Bella is the app's English voice. Avoid presenting misleading
+  // pronunciation controls for Turkish until a Turkish voice is bundled.
+  if (learningLanguage !== 'English') return null;
 
   return (
     <button

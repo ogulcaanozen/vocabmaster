@@ -1,6 +1,32 @@
 import Database from '@tauri-apps/plugin-sql';
+import {
+  DEFAULT_LANGUAGE_PAIR,
+  isSupportedLanguage,
+  type LanguagePair,
+  type SupportedLanguage,
+} from './languages';
 
 let db: Database | null = null;
+
+export const LOCAL_DATA_CHANGED_EVENT = 'vocabmaster:local-data-changed';
+
+function notifyLocalDataChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(LOCAL_DATA_CHANGED_EVENT));
+  }
+}
+
+async function addColumnIfMissing(
+  db: Database,
+  table: string,
+  column: string,
+  definition: string,
+): Promise<void> {
+  const columns = await db.select<{ name: string }[]>(`PRAGMA table_info(${table})`);
+  if (!columns.some((item) => item.name === column)) {
+    await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
 
 export async function getDb(): Promise<Database> {
   if (!db) {
@@ -12,13 +38,23 @@ export async function getDb(): Promise<Database> {
 
 async function runMigrations(db: Database) {
   await db.execute(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )
+  `);
+
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS words (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      word TEXT NOT NULL UNIQUE,
+      word TEXT NOT NULL,
       definition TEXT,
       translation TEXT,
       part_of_speech TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      learning_language TEXT NOT NULL,
+      translation_language TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(word, learning_language, translation_language)
     )
   `);
 
@@ -55,12 +91,65 @@ async function runMigrations(db: Database) {
       answered_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  const quizColumns = await db.select<{ name: string }[]>('PRAGMA table_info(quiz_results)');
+  if (!quizColumns.some((column) => column.name === 'question_type')) {
+    await db.execute(
+      "ALTER TABLE quiz_results ADD COLUMN question_type TEXT DEFAULT 'fill_blank'",
+    );
+  }
 
+  await addColumnIfMissing(db, 'words', 'sync_id', 'TEXT');
+  await addColumnIfMissing(db, 'words', 'updated_at', 'TEXT');
+  await addColumnIfMissing(db, 'quiz_results', 'sync_id', 'TEXT');
+  await addColumnIfMissing(db, 'quiz_results', 'updated_at', 'TEXT');
+  await addColumnIfMissing(db, 'settings', 'updated_at', 'TEXT');
   await db.execute(`
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
+    CREATE TABLE IF NOT EXISTS sync_tombstones (
+      sync_id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      learning_language TEXT,
+      translation_language TEXT,
+      normalized_word TEXT,
+      deleted_at TEXT NOT NULL
     )
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS decks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sync_id TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      learning_language TEXT NOT NULL,
+      translation_language TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS deck_words (
+      deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+      word_id INTEGER NOT NULL REFERENCES words(id) ON DELETE CASCADE,
+      added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (deck_id, word_id)
+    )
+  `);
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_words_sync_id ON words(sync_id) WHERE sync_id IS NOT NULL');
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_results_sync_id ON quiz_results(sync_id) WHERE sync_id IS NOT NULL');
+  await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_decks_pair_name_ci ON decks(learning_language, translation_language, lower(name))');
+  await db.execute('CREATE INDEX IF NOT EXISTS idx_deck_words_word_id ON deck_words(word_id)');
+  await db.execute(`
+    UPDATE words
+    SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+    WHERE updated_at IS NULL OR trim(updated_at) = ''
+  `);
+  await db.execute(`
+    UPDATE quiz_results
+    SET updated_at = COALESCE(updated_at, answered_at, CURRENT_TIMESTAMP)
+    WHERE updated_at IS NULL OR trim(updated_at) = ''
+  `);
+  await db.execute(`
+    UPDATE settings
+    SET updated_at = COALESCE(updated_at, CURRENT_TIMESTAMP)
+    WHERE updated_at IS NULL OR trim(updated_at) = ''
   `);
 
   // Default settings (native_language is NOT set here — it's set during first-run setup)
@@ -69,11 +158,36 @@ async function runMigrations(db: Database) {
 
   // Fix: update old model name to match installed model
   await db.execute(`UPDATE settings SET value = 'llama3.1:8b-instruct-q4_K_M' WHERE key = 'ollama_model' AND value = 'llama3.1'`);
+
+  const existingPair = await db.select<{ key: string; value: string }[]>(
+    "SELECT key, value FROM settings WHERE key IN ('learning_language', 'translation_language', 'native_language')",
+  );
+  const setting = (key: string) => existingPair.find((item) => item.key === key)?.value ?? null;
+  const nativeLanguage = setting('native_language');
+  if (!setting('learning_language') && nativeLanguage) {
+    const translationLanguage: SupportedLanguage = isSupportedLanguage(nativeLanguage)
+      ? nativeLanguage
+      : DEFAULT_LANGUAGE_PAIR.translationLanguage;
+    const learningLanguage: SupportedLanguage = translationLanguage === 'English' ? 'Turkish' : 'English';
+    await db.execute(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('learning_language', ?)",
+      [learningLanguage],
+    );
+    await db.execute(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('translation_language', ?)",
+      [translationLanguage],
+    );
+  }
 }
 
 export async function isFirstRun(): Promise<boolean> {
-  const lang = await getSetting('native_language');
-  return lang === null;
+  const [learningLanguage, translationLanguage] = await Promise.all([
+    getSetting('learning_language'),
+    getSetting('translation_language'),
+  ]);
+  return !isSupportedLanguage(learningLanguage)
+    || !isSupportedLanguage(translationLanguage)
+    || learningLanguage === translationLanguage;
 }
 
 // ── Word Operations ──
@@ -84,7 +198,11 @@ export interface Word {
   definition: string | null;
   translation: string | null;
   part_of_speech: string | null;
+  learning_language: SupportedLanguage;
+  translation_language: SupportedLanguage;
   created_at: string;
+  sync_id: string | null;
+  updated_at: string;
 }
 
 export interface SrsCard {
@@ -116,83 +234,337 @@ export interface ExerciseWord extends Word {
   example_sentence: string | null;
 }
 
+export interface Deck {
+  id: number;
+  sync_id: string;
+  name: string;
+  learning_language: SupportedLanguage;
+  translation_language: SupportedLanguage;
+  created_at: string;
+  updated_at: string;
+  word_count: number;
+}
+
 export interface LearningAvailability {
   total_words: number;
   due_cards: number;
   next_review: string | null;
 }
 
-export async function addWord(word: string, definition?: string, translation?: string, partOfSpeech?: string): Promise<number> {
+export async function addWord(
+  word: string,
+  definition?: string,
+  translation?: string,
+  partOfSpeech?: string,
+  languagePair?: LanguagePair,
+): Promise<number> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
+  const now = new Date().toISOString();
   const result = await db.execute(
-    'INSERT INTO words (word, definition, translation, part_of_speech) VALUES (?, ?, ?, ?)',
-    [word, definition ?? null, translation ?? null, partOfSpeech ?? null]
+    `INSERT INTO words
+     (word, definition, translation, part_of_speech, learning_language, translation_language,
+      sync_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      word,
+      definition ?? null,
+      translation ?? null,
+      partOfSpeech ?? null,
+      pair.learningLanguage,
+      pair.translationLanguage,
+      crypto.randomUUID(),
+      now,
+    ],
   );
   const wordId = result.lastInsertId as number;
 
   // Create SRS card
-  const now = new Date().toISOString();
   await db.execute(
     'INSERT INTO srs_cards (word_id, next_review) VALUES (?, ?)',
     [wordId, now]
   );
 
+  notifyLocalDataChanged();
+
   return wordId;
 }
 
-export async function getAllWords(): Promise<Word[]> {
+export async function getAllWords(languagePair?: LanguagePair): Promise<Word[]> {
   const db = await getDb();
-  return await db.select<Word[]>('SELECT * FROM words ORDER BY created_at DESC');
+  const pair = languagePair ?? await getLanguagePair();
+  return await db.select<Word[]>(
+    `SELECT * FROM words
+     WHERE learning_language = ? AND translation_language = ?
+     ORDER BY created_at DESC`,
+    [pair.learningLanguage, pair.translationLanguage],
+  );
 }
 
-export async function getExerciseWords(): Promise<ExerciseWord[]> {
+export async function getExerciseWords(languagePair?: LanguagePair): Promise<ExerciseWord[]> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
   return await db.select<ExerciseWord[]>(
     `SELECT w.*,
        (SELECT sentence FROM generated_content
         WHERE word_id = w.id ORDER BY generated_at DESC LIMIT 1) AS example_sentence
      FROM words w
+     WHERE w.learning_language = ? AND w.translation_language = ?
      ORDER BY datetime(w.created_at) DESC, w.id DESC`,
+    [pair.learningLanguage, pair.translationLanguage],
   );
 }
 
-export async function getWordsNeedingLearningContent(): Promise<WordNeedingLearningContent[]> {
+export async function getWordsNeedingLearningContent(languagePair?: LanguagePair): Promise<WordNeedingLearningContent[]> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
   return await db.select<WordNeedingLearningContent[]>(
     `SELECT w.*, COUNT(gc.id) AS example_count
      FROM words w
      LEFT JOIN generated_content gc ON gc.word_id = w.id
+     WHERE w.learning_language = ? AND w.translation_language = ?
      GROUP BY w.id
      HAVING COUNT(gc.id) < 3
         OR w.definition IS NULL OR trim(w.definition) = ''
         OR w.translation IS NULL OR trim(w.translation) = ''
         OR w.part_of_speech IS NULL OR trim(w.part_of_speech) = ''
      ORDER BY w.id ASC`,
+    [pair.learningLanguage, pair.translationLanguage],
   );
 }
 
-export async function getWordsWithSrs(): Promise<(Word & { status: string; next_review: string })[]> {
+export async function getWordsWithSrs(languagePair?: LanguagePair): Promise<(Word & { status: string; next_review: string })[]> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
   return await db.select(
     `SELECT w.*, sc.status, sc.next_review
      FROM words w LEFT JOIN srs_cards sc ON w.id = sc.word_id
-     ORDER BY w.created_at DESC`
+     WHERE w.learning_language = ? AND w.translation_language = ?
+     ORDER BY w.created_at DESC`,
+    [pair.learningLanguage, pair.translationLanguage],
   );
 }
 
 export async function deleteWord(wordId: number): Promise<void> {
   const db = await getDb();
+  const rows = await db.select<Array<Pick<Word,
+    'sync_id' | 'learning_language' | 'translation_language' | 'word'
+  >>>(
+    `SELECT sync_id, learning_language, translation_language, word
+     FROM words WHERE id = ?`,
+    [wordId],
+  );
+  const word = rows[0];
+  if (word?.sync_id) {
+    await db.execute(
+      `INSERT OR REPLACE INTO sync_tombstones
+       (sync_id, entity_type, learning_language, translation_language, normalized_word, deleted_at)
+       VALUES (?, 'vocab_item', ?, ?, ?, ?)`,
+      [
+        word.sync_id,
+        word.learning_language,
+        word.translation_language,
+        word.word,
+        new Date().toISOString(),
+      ],
+    );
+  }
+  const affectedDecks = await db.select<Array<{ deck_id: number }>>(
+    'SELECT deck_id FROM deck_words WHERE word_id = ?',
+    [wordId],
+  );
+  await db.execute('DELETE FROM deck_words WHERE word_id = ?', [wordId]);
+  const deckUpdatedAt = new Date().toISOString();
+  for (const deck of affectedDecks) {
+    await db.execute('UPDATE decks SET updated_at = ? WHERE id = ?', [deckUpdatedAt, deck.deck_id]);
+  }
   await db.execute('DELETE FROM generated_content WHERE word_id = ?', [wordId]);
   await db.execute('DELETE FROM srs_cards WHERE word_id = ?', [wordId]);
   await db.execute('DELETE FROM words WHERE id = ?', [wordId]);
+  notifyLocalDataChanged();
+}
+
+// ── Deck Operations ──
+
+function validateDeckName(name: string): string {
+  const normalized = name.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  if (!normalized) throw new Error('Enter a deck name.');
+  if (normalized.length > 60) throw new Error('Deck names can contain at most 60 characters.');
+  return normalized;
+}
+
+async function validateDeckWordIds(
+  db: Database,
+  wordIds: number[],
+  pair: LanguagePair,
+): Promise<number[]> {
+  const uniqueIds = [...new Set(wordIds.filter((id) => Number.isInteger(id) && id > 0))];
+  if (uniqueIds.length === 0) return [];
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = await db.select<Array<{ id: number }>>(
+    `SELECT id FROM words
+     WHERE id IN (${placeholders}) AND learning_language = ? AND translation_language = ?`,
+    [...uniqueIds, pair.learningLanguage, pair.translationLanguage],
+  );
+  if (rows.length !== uniqueIds.length) {
+    throw new Error('A deck can only contain words from its language pair.');
+  }
+  return uniqueIds;
+}
+
+export async function getDecks(languagePair?: LanguagePair): Promise<Deck[]> {
+  const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
+  return await db.select<Deck[]>(
+    `SELECT d.*, COUNT(dw.word_id) AS word_count
+     FROM decks d
+     LEFT JOIN deck_words dw ON dw.deck_id = d.id
+     WHERE d.learning_language = ? AND d.translation_language = ?
+     GROUP BY d.id
+     ORDER BY datetime(d.updated_at) DESC, lower(d.name) ASC`,
+    [pair.learningLanguage, pair.translationLanguage],
+  );
+}
+
+export async function getDeckWordIds(deckId: number): Promise<number[]> {
+  const db = await getDb();
+  const rows = await db.select<Array<{ word_id: number }>>(
+    `SELECT dw.word_id
+     FROM deck_words dw
+     JOIN words w ON w.id = dw.word_id
+     WHERE dw.deck_id = ?
+     ORDER BY datetime(w.created_at) DESC, w.id DESC`,
+    [deckId],
+  );
+  return rows.map((row) => row.word_id);
+}
+
+export async function getDeckWords(deckId: number): Promise<ExerciseWord[]> {
+  const db = await getDb();
+  return await db.select<ExerciseWord[]>(
+    `SELECT w.*,
+       (SELECT sentence FROM generated_content
+        WHERE word_id = w.id ORDER BY generated_at DESC LIMIT 1) AS example_sentence
+     FROM deck_words dw
+     JOIN words w ON w.id = dw.word_id
+     WHERE dw.deck_id = ?
+     ORDER BY datetime(w.created_at) DESC, w.id DESC`,
+    [deckId],
+  );
+}
+
+export async function createDeck(
+  name: string,
+  wordIds: number[],
+  languagePair?: LanguagePair,
+): Promise<number> {
+  const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
+  const normalizedName = validateDeckName(name);
+  const validWordIds = await validateDeckWordIds(db, wordIds, pair);
+  if (validWordIds.length < 2) throw new Error('Select at least two words to create a deck.');
+  const now = new Date().toISOString();
+  let result;
+  try {
+    result = await db.execute(
+      `INSERT INTO decks
+       (sync_id, name, learning_language, translation_language, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [crypto.randomUUID(), normalizedName, pair.learningLanguage, pair.translationLanguage, now, now],
+    );
+  } catch (error) {
+    if (String(error).toLocaleLowerCase().includes('unique')) {
+      throw new Error('A deck with this name already exists for the current language pair.');
+    }
+    throw error;
+  }
+  const deckId = result.lastInsertId as number;
+  for (const wordId of validWordIds) {
+    await db.execute(
+      'INSERT INTO deck_words (deck_id, word_id, added_at) VALUES (?, ?, ?)',
+      [deckId, wordId, now],
+    );
+  }
+  notifyLocalDataChanged();
+  return deckId;
+}
+
+export async function renameDeck(deckId: number, name: string): Promise<void> {
+  const db = await getDb();
+  const normalizedName = validateDeckName(name);
+  try {
+    const result = await db.execute(
+      'UPDATE decks SET name = ?, updated_at = ? WHERE id = ?',
+      [normalizedName, new Date().toISOString(), deckId],
+    );
+    if (result.rowsAffected === 0) throw new Error('Deck not found.');
+  } catch (error) {
+    if (String(error).toLocaleLowerCase().includes('unique')) {
+      throw new Error('A deck with this name already exists for the current language pair.');
+    }
+    throw error;
+  }
+  notifyLocalDataChanged();
+}
+
+export async function replaceDeckWords(deckId: number, wordIds: number[]): Promise<void> {
+  const db = await getDb();
+  const rows = await db.select<Array<{
+    learning_language: SupportedLanguage;
+    translation_language: SupportedLanguage;
+  }>>(
+    'SELECT learning_language, translation_language FROM decks WHERE id = ?',
+    [deckId],
+  );
+  const deck = rows[0];
+  if (!deck) throw new Error('Deck not found.');
+  const validWordIds = await validateDeckWordIds(db, wordIds, {
+    learningLanguage: deck.learning_language,
+    translationLanguage: deck.translation_language,
+  });
+  const now = new Date().toISOString();
+  await db.execute('DELETE FROM deck_words WHERE deck_id = ?', [deckId]);
+  for (const wordId of validWordIds) {
+    await db.execute(
+      'INSERT INTO deck_words (deck_id, word_id, added_at) VALUES (?, ?, ?)',
+      [deckId, wordId, now],
+    );
+  }
+  await db.execute('UPDATE decks SET updated_at = ? WHERE id = ?', [now, deckId]);
+  notifyLocalDataChanged();
+}
+
+export async function deleteDeck(deckId: number): Promise<void> {
+  const db = await getDb();
+  const rows = await db.select<Array<Pick<Deck,
+    'sync_id' | 'learning_language' | 'translation_language' | 'name'
+  >>>(
+    'SELECT sync_id, learning_language, translation_language, name FROM decks WHERE id = ?',
+    [deckId],
+  );
+  const deck = rows[0];
+  if (!deck) return;
+  const deletedAt = new Date().toISOString();
+  await db.execute(
+    `INSERT OR REPLACE INTO sync_tombstones
+     (sync_id, entity_type, learning_language, translation_language, normalized_word, deleted_at)
+     VALUES (?, 'deck', ?, ?, ?, ?)`,
+    [deck.sync_id, deck.learning_language, deck.translation_language, deck.name, deletedAt],
+  );
+  await db.execute('DELETE FROM deck_words WHERE deck_id = ?', [deckId]);
+  await db.execute('DELETE FROM decks WHERE id = ?', [deckId]);
+  notifyLocalDataChanged();
 }
 
 export async function updateWord(wordId: number, definition: string, translation: string, partOfSpeech: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    'UPDATE words SET definition = ?, translation = ?, part_of_speech = ? WHERE id = ?',
-    [definition, translation, partOfSpeech, wordId]
+    `UPDATE words
+     SET definition = ?, translation = ?, part_of_speech = ?, updated_at = ?
+     WHERE id = ?`,
+    [definition, translation, partOfSpeech, new Date().toISOString(), wordId],
   );
+  notifyLocalDataChanged();
 }
 
 export async function fillMissingWordLearningContent(
@@ -209,16 +581,19 @@ export async function fillMissingWordLearningContent(
          translation = CASE
            WHEN translation IS NULL OR trim(translation) = '' THEN ? ELSE translation END,
          part_of_speech = CASE
-           WHEN part_of_speech IS NULL OR trim(part_of_speech) = '' THEN ? ELSE part_of_speech END
+           WHEN part_of_speech IS NULL OR trim(part_of_speech) = '' THEN ? ELSE part_of_speech END,
+         updated_at = ?
      WHERE id = ?`,
-    [definition, translation, partOfSpeech, wordId],
+    [definition, translation, partOfSpeech, new Date().toISOString(), wordId],
   );
+  notifyLocalDataChanged();
 }
 
 // ── SRS Operations ──
 
-export async function getDueCards(): Promise<DueCard[]> {
+export async function getDueCards(languagePair?: LanguagePair): Promise<DueCard[]> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
   const now = new Date().toISOString();
   return await db.select<DueCard[]>(
     `SELECT w.*, sc.id as card_id, sc.ease_factor, sc.interval_days,
@@ -227,20 +602,34 @@ export async function getDueCards(): Promise<DueCard[]> {
      FROM srs_cards sc
      JOIN words w ON sc.word_id = w.id
      WHERE sc.next_review <= ?
+       AND w.learning_language = ? AND w.translation_language = ?
      ORDER BY sc.status = 'new' DESC, sc.next_review ASC`,
-    [now]
+    [now, pair.learningLanguage, pair.translationLanguage],
   );
 }
 
-export async function getLearningAvailability(): Promise<LearningAvailability> {
+export async function getLearningAvailability(languagePair?: LanguagePair): Promise<LearningAvailability> {
   const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
   const now = new Date().toISOString();
   const [availability] = await db.select<LearningAvailability[]>(
     `SELECT
-       (SELECT COUNT(*) FROM words) AS total_words,
-       (SELECT COUNT(*) FROM srs_cards WHERE next_review <= ?) AS due_cards,
-       (SELECT MIN(next_review) FROM srs_cards WHERE next_review > ?) AS next_review`,
-    [now, now],
+       (SELECT COUNT(*) FROM words
+        WHERE learning_language = ? AND translation_language = ?) AS total_words,
+       (SELECT COUNT(*) FROM srs_cards sc JOIN words w ON w.id = sc.word_id
+        WHERE sc.next_review <= ? AND w.learning_language = ? AND w.translation_language = ?) AS due_cards,
+       (SELECT MIN(sc.next_review) FROM srs_cards sc JOIN words w ON w.id = sc.word_id
+        WHERE sc.next_review > ? AND w.learning_language = ? AND w.translation_language = ?) AS next_review`,
+    [
+      pair.learningLanguage,
+      pair.translationLanguage,
+      now,
+      pair.learningLanguage,
+      pair.translationLanguage,
+      now,
+      pair.learningLanguage,
+      pair.translationLanguage,
+    ],
   );
 
   return availability ?? { total_words: 0, due_cards: 0, next_review: null };
@@ -254,6 +643,12 @@ export async function reviewCard(cardId: number, easeFactor: number, intervalDay
      next_review = ?, last_reviewed = ?, status = ? WHERE id = ?`,
     [easeFactor, intervalDays, repetitions, nextReview, now, status, cardId]
   );
+  await db.execute(
+    `UPDATE words SET updated_at = ?
+     WHERE id = (SELECT word_id FROM srs_cards WHERE id = ?)`,
+    [now, cardId],
+  );
+  notifyLocalDataChanged();
 }
 
 // ── Generated Content ──
@@ -271,6 +666,9 @@ export async function saveGeneratedSentence(wordId: number, sentence: string): P
      )`,
     [wordId, normalizedSentence, wordId, normalizedSentence],
   );
+  const now = new Date().toISOString();
+  await db.execute('UPDATE words SET updated_at = ? WHERE id = ?', [now, wordId]);
+  notifyLocalDataChanged();
 }
 
 export async function saveGeneratedSentences(wordId: number, sentences: string[]): Promise<void> {
@@ -289,12 +687,23 @@ export async function getGeneratedSentences(wordId: number): Promise<{ sentence:
 
 // ── Quiz ──
 
-export async function saveQuizResult(sessionId: string, wordId: number, correct: boolean): Promise<void> {
+export type QuizQuestionType = 'fill_blank' | 'unscramble';
+
+export async function saveQuizResult(
+  sessionId: string,
+  wordId: number,
+  correct: boolean,
+  questionType: QuizQuestionType = 'fill_blank',
+): Promise<void> {
   const db = await getDb();
+  const now = new Date().toISOString();
   await db.execute(
-    'INSERT INTO quiz_results (session_id, word_id, correct) VALUES (?, ?, ?)',
-    [sessionId, wordId, correct]
+    `INSERT INTO quiz_results
+     (session_id, word_id, question_type, correct, sync_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [sessionId, wordId, questionType, correct, crypto.randomUUID(), now]
   );
+  notifyLocalDataChanged();
 }
 
 // ── Settings ──
@@ -307,7 +716,50 @@ export async function getSetting(key: string): Promise<string | null> {
 
 export async function updateSetting(key: string, value: string): Promise<void> {
   const db = await getDb();
-  await db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [key, value]);
+  await db.execute(
+    'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)',
+    [key, value, new Date().toISOString()],
+  );
+  notifyLocalDataChanged();
+}
+
+export async function getLanguagePair(): Promise<LanguagePair> {
+  const db = await getDb();
+  const rows = await db.select<{ key: string; value: string }[]>(
+    "SELECT key, value FROM settings WHERE key IN ('learning_language', 'translation_language')",
+  );
+  const learningLanguage = rows.find((row) => row.key === 'learning_language')?.value;
+  const translationLanguage = rows.find((row) => row.key === 'translation_language')?.value;
+  if (
+    isSupportedLanguage(learningLanguage)
+    && isSupportedLanguage(translationLanguage)
+    && learningLanguage !== translationLanguage
+  ) {
+    return { learningLanguage, translationLanguage };
+  }
+  return DEFAULT_LANGUAGE_PAIR;
+}
+
+export async function updateLanguagePair(pair: LanguagePair): Promise<void> {
+  if (pair.learningLanguage === pair.translationLanguage) {
+    throw new Error('Learning and translation languages must be different.');
+  }
+  const db = await getDb();
+  const now = new Date().toISOString();
+  await db.execute(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('learning_language', ?, ?)",
+    [pair.learningLanguage, now],
+  );
+  await db.execute(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('translation_language', ?, ?)",
+    [pair.translationLanguage, now],
+  );
+  // Keep this legacy setting synchronized for compatibility with older installations.
+  await db.execute(
+    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('native_language', ?, ?)",
+    [pair.translationLanguage, now],
+  );
+  notifyLocalDataChanged();
 }
 
 const CUSTOM_ENGLISH_WORDS_SETTING = 'custom_english_words';

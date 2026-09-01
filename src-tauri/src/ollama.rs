@@ -85,12 +85,17 @@ async fn request_ollama(
 }
 
 #[tauri::command]
-pub async fn ollama_generate_sentence(model: String, word: String) -> Result<String, String> {
+pub async fn ollama_generate_sentence(
+    model: String,
+    word: String,
+    learning_language: String,
+) -> Result<String, String> {
     let prompt = format!(
-        "Generate a natural English sentence using the word \"{}\". \
+        "Generate a natural {} sentence using the vocabulary term \"{}\". \
+         Include the word exactly as provided, with the same spelling and inflection; do not replace it with its lemma or another tense. \
          The sentence should clearly demonstrate the meaning of the word in context. \
          Keep it concise (10-20 words). Return only the sentence, nothing else.",
-        word
+        learning_language, word
     );
     ollama_generate(model, prompt).await
 }
@@ -99,16 +104,17 @@ pub async fn ollama_generate_sentence(model: String, word: String) -> Result<Str
 pub async fn ollama_generate_definition(
     model: String,
     word: String,
-    native_language: String,
+    learning_language: String,
+    translation_language: String,
 ) -> Result<WordInfo, String> {
     let prompt = format!(
-        "For the English word \"{}\":\n\
-         1. Give a clear, simple English definition (1 sentence)\n\
+        "For the {} vocabulary term \"{}\":\n\
+         1. Give a clear, simple definition in {} (1 sentence)\n\
          2. Translate it to {}\n\
          3. Identify the part of speech (noun, verb, adjective, adverb, etc.)\n\n\
          Return ONLY valid JSON with no extra text: \
          {{\"definition\": \"...\", \"translation\": \"...\", \"part_of_speech\": \"...\"}}",
-        word, native_language
+        learning_language, word, learning_language, translation_language
     );
 
     let response = request_ollama(model, prompt, Some("json".to_string())).await?;
@@ -122,17 +128,18 @@ pub async fn ollama_generate_definition(
 pub async fn ollama_generate_learning_content(
     model: String,
     word: String,
-    native_language: String,
+    learning_language: String,
+    translation_language: String,
 ) -> Result<LearningContent, String> {
     let prompt = format!(
-        "The English vocabulary term or phrase \"{}\" has already been validated by a dictionary. Do not reject or revalidate it.\n\
-         1. Give a clear, simple English definition (1 sentence)\n\
+        "The {} vocabulary term or phrase \"{}\" is the requested learning item. Do not reject it.\n\
+         1. Give a clear, simple definition in {} (1 sentence)\n\
          2. Translate it to {}\n\
          3. Identify the part of speech (noun, verb, adjective, adverb, phrase, etc.)\n\
-         4. Create exactly 3 distinct, natural English sentences using the complete term that clearly demonstrate its meaning. Each sentence should be 10-20 words.\n\n\
+         4. Create exactly 3 distinct, natural {} sentences using the complete term exactly as provided, with the same spelling and inflection. Do not replace it with its lemma or another tense. Each sentence should clearly demonstrate its meaning and be 10-20 words.\n\n\
          Return ONLY valid JSON with no extra text:\n\
          {{\"definition\": \"...\", \"translation\": \"...\", \"part_of_speech\": \"...\", \"sentences\": [\"...\", \"...\", \"...\"]}}",
-        word, native_language
+        learning_language, word, learning_language, translation_language, learning_language
     );
 
     let response = request_ollama(model, prompt, Some("json".to_string())).await?;
@@ -143,13 +150,17 @@ pub async fn ollama_generate_learning_content(
 }
 
 #[tauri::command]
-pub async fn ollama_generate_fill_blank(model: String, word: String) -> Result<String, String> {
+pub async fn ollama_generate_fill_blank(
+    model: String,
+    word: String,
+    learning_language: String,
+) -> Result<String, String> {
     let prompt = format!(
-        "Create one natural English sentence for a vocabulary quiz whose correct answer is exactly \"{}\". \
+        "Create one natural {} sentence for a vocabulary quiz whose correct answer is exactly \"{}\". \
          Replace the answer with the exact marker ___ (three underscores). \
          The output MUST contain ___ exactly once and MUST NOT contain the answer anywhere else. \
          Return only the sentence, with no quotation marks, label, explanation, or answer.",
-        word
+        learning_language, word
     );
     ollama_generate(model, prompt).await
 }

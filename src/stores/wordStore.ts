@@ -12,6 +12,7 @@ import {
 } from '../lib/database';
 import { isKnownEnglishWord, normalizeEnglishWord } from '../lib/englishDictionary';
 import { generateLearningContentWithRetry } from '../lib/learningContent';
+import type { LearningContent } from '../lib/tauriCommands';
 import {
   normalizeVocabularyTerm,
   sameLanguagePair,
@@ -24,6 +25,7 @@ export interface AddWordOptions {
   allowUnknown?: boolean;
   translation?: string;
   languagePair?: LanguagePair;
+  learningContent?: LearningContent;
 }
 
 interface WordState {
@@ -84,19 +86,21 @@ export const useWordStore = create<WordState>((set, get) => ({
         return 'needs_confirmation';
       }
 
-      let generatedContent: Awaited<ReturnType<typeof generateLearningContentWithRetry>> | null = null;
+      let generatedContent: LearningContent | null = options.learningContent ?? null;
 
       // Ollama generates learning content only. Dictionary membership is the validity check.
-      try {
-        const model = await getSetting('ollama_model');
+      if (!generatedContent) {
+        try {
+          const model = await getSetting('ollama_model');
 
-        generatedContent = await generateLearningContentWithRetry(
-          model ?? 'llama3.1:8b-instruct-q4_K_M',
-          normalizedWord,
-          languagePair,
-        );
-      } catch {
-        // The word can still be saved when Ollama is unavailable.
+          generatedContent = await generateLearningContentWithRetry(
+            model ?? 'llama3.1:8b-instruct-q4_K_M',
+            normalizedWord,
+            languagePair,
+          );
+        } catch {
+          // The word can still be saved when Ollama is unavailable.
+        }
       }
 
       const wordId = await dbAddWord(

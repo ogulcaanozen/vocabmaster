@@ -111,8 +111,9 @@ const SYNCED_PREFERENCE_KEYS = new Set([
   'learning_language',
   'translation_language',
   'native_language',
-  'quiz_size',
   'custom_english_words',
+  'discovery_history_v1',
+  'discovery_levels_v1',
 ]);
 
 const CLOUD_BOUND_USER_KEY = 'cloud_bound_user_id';

@@ -2,14 +2,15 @@
 
 VocabMaster is a local-first desktop vocabulary-learning application. It combines AI-generated definitions, translations, and example sentences with an Anki-style spaced-repetition system, selectable fill-in-the-blank exercises, Google Translate spreadsheet imports, and offline neural pronunciation.
 
-The app remains fully usable offline: SQLite, dictionary validation, speech synthesis, and the language-model workflow all run locally. An optional Supabase account synchronizes the vocabulary library and progress between computers whenever a network connection is available.
+An account is required to enter the app. After a session has been established, SQLite, dictionary validation, speech synthesis, and the language-model workflow continue to run locally, while Supabase synchronizes the vocabulary library and progress between computers whenever a network connection is available.
 
 ## Features
 
 - Choose whether to learn English from Turkish or Turkish from English in **Settings**.
 - Keep vocabulary, review schedules, exercises, imports, and statistics isolated by learning direction.
-- Create an account and privately synchronize words, examples, SRS progress, exercise results, and safe preferences through Supabase.
+- Require every user to sign in, then privately synchronize words, examples, SRS progress, exercise results, and safe preferences through Supabase.
 - Add words, phrases, contractions, and hyphenated compounds manually in the active learning language.
+- Start on **Discover** with a weighted pool of English B2/C1/C2 vocabulary, selectable level filters, and dictionary-constrained Turkish translations.
 - Reject likely English nonsense with an offline SCOWL dictionary, with an **Add anyway** option for valid rare terms.
 - Normalize imported vocabulary such as `to live`, smart apostrophes, Unicode dashes, and repeated whitespace.
 - Generate a definition, native-language translation, part of speech, and three example sentences through a local Ollama model.
@@ -31,7 +32,9 @@ The app remains fully usable offline: SQLite, dictionary validation, speech synt
 
 ### 1. First run
 
-Choose the language you want to learn and the language used for translations. English and Turkish are currently available.
+Sign in or create an account. Until authentication succeeds, VocabMaster shows only the account screen and does not mount the sidebar or any learning features. The Supabase session is persisted, so users normally remain signed in when reopening the app.
+
+After authentication, choose the language you want to learn and the language used for translations. English and Turkish are currently available. Once setup is complete, **Discover** is the first section shown whenever the app opens.
 
 Make sure [Ollama](https://ollama.com/) is installed and that the default model is available:
 
@@ -59,7 +62,19 @@ If every lexical part is known, compounds and phrases are accepted. Unknown entr
 
 After acceptance, the local model creates the learning content and VocabMaster stores the word and its first due review card.
 
-### 3. Import saved Google Translate entries
+The **Words** list shows ten entries per page. Use **Previous** and **Next** below the list to move between pages; searching by word, translation, or definition resets the list to the first matching page.
+
+### 3. Discover useful words
+
+Open **Discover** to explore a randomly selected upper-intermediate or advanced English word. Each discovery card shows its B2/C1/C2 level, a definition, a Turkish translation, three example sentences, and Bella pronunciation. B2, C1, and C2 can be enabled independently on the Discover page or in **Settings**; new users start with C1 and C2 enabled. A `~` before a level identifies a curated difficulty-band estimate rather than a directly annotated CEFR level.
+
+Choose **Next word** to draw another candidate or **Add to learning words** to create its SRS card. Words already in the learning library are excluded from future draws. VocabMaster tracks how often each candidate has appeared: frequently displayed words become less likely, but their probability never reaches zero and rises relatively as the rest of the collection catches up. This history is included in account preference synchronization.
+
+The English pool combines B2 entries from the CEFR-J Vocabulary Profile with C1 entries from the Octanove Vocabulary Profile. The 1,499 most frequent NGSL words are removed, and a term is included only when an offline English-to-Turkish dictionary provides candidates. This produces about 2,500 useful upper-level words instead of assuming that either frequency or a proficiency label alone guarantees an appropriately challenging word.
+
+For Discover, Ollama chooses the intended part of speech and a permitted dictionary candidate by index, but the displayed Turkish translation itself comes from the bundled bilingual data. Previously cached free-form translations are ignored after this upgrade. Dataset sources, transformations, and licenses are documented in [`src/assets/DISCOVERY_DATA_ATTRIBUTION.md`](src/assets/DISCOVERY_DATA_ATTRIBUTION.md). Turkish discovery is not enabled until a comparably reliable Turkish learner profile is added.
+
+### 4. Import saved Google Translate entries
 
 Google does not provide an API for reading the Saved list directly. VocabMaster therefore reads the sheet created by Google Translate:
 
@@ -77,7 +92,7 @@ Imports use the same normalization, dictionary validation, AI enrichment, exampl
 
 The connection is remembered with a refresh token until it is revoked, expires, or the user chooses **Disconnect**. See [Google Translate import setup](docs/google-translate-import.md) for developer OAuth configuration.
 
-### 4. Learn with spaced repetition
+### 5. Learn with spaced repetition
 
 Open **Learn** and start a learning session. VocabMaster loads every card that is due; there is no fixed session-size limit.
 
@@ -94,18 +109,21 @@ When the loaded queue is finished, VocabMaster immediately queries the database 
 
 Quizzes do not start automatically from Learn. Use the separate **Exercises** page whenever you want to practise.
 
-### 5. Create and manage decks
+### 6. Create and manage decks
 
 Open **Decks** and choose **Create deck**. Enter a unique name for the active language pair, then select words from the paginated 5 × 5 grid. At least two words are required when the deck is first created.
 
 Select any existing deck to rename it or change its membership. A saved deck may temporarily contain zero or one word while it is being reorganized, but it cannot start an exercise until it contains at least two words. Decks are isolated by learning direction and are included in cloud synchronization.
 
-### 6. Run an exercise
+### 7. Run an exercise
 
-Open **Exercises** and choose a vocabulary source. **Choose words** provides the paginated 5 × 5 manual-selection grid; **Use a deck** selects all words in one saved deck. At least two words are required in either case. Choose **Continue**, then select one of two exercise modes:
+Open **Exercises** and choose a vocabulary source. **Choose words** provides the paginated 5 × 5 manual-selection grid; **Use a deck** selects all words in one saved deck. At least two words are required in either case. Choose **Continue**, then select one of three exercise modes:
 
 - **Fill in the Blank** uses sentence context and multiple-choice answers. While the local model prepares questions, the app displays generation progress. Each question must contain exactly one `___` blank, must not reveal the answer, and must contain enough context. Invalid output is retried and may be replaced with a validated blank made from a saved example.
-- **Unscramble the Word** presents the selected word's letters in a shuffled bank. Drag letters into the answer slots—or click them to place/remove them—then check the spelling. Spaces, apostrophes, and hyphens remain fixed so only letters must be ordered.
+- **Unscramble the Word** presents the selected word's letters in a shuffled bank. Drag letters into the answer slots—or click them to place/remove them—then check the spelling. The **Clue** button reveals and locks the next letter from the left. Spaces, apostrophes, and hyphens remain fixed so only letters must be ordered.
+- **Listening Dictation** plays Bella's pronunciation once automatically, provides a replay button, and asks you to type the word you heard. Answers ignore capitalization and surrounding whitespace. After an incorrect attempt, correctly positioned letters turn green and lock while incorrect positions clear for another attempt. The word remains hidden until it is completed or you choose **Reveal answer**, after which the word, meaning, and next-question control appear. Because Bella is the bundled English voice, this exercise is currently available only when learning English.
+
+The exercise contains exactly one question for every selected word. Choose **Finish exercise** at any point to stop early and see results for the questions answered so far.
 
 After answering:
 
@@ -115,16 +133,18 @@ After answering:
 
 Results are saved locally and included in **Stats**.
 
-### 7. Explore sentences and pronunciation
+When a multiple-choice or Listening Dictation exercise ends, the results page includes a question-by-question review. Correct questions are green and incorrect questions are red. Multiple-choice mistakes display the meanings of both choices; dictation mistakes display the submitted spelling beside the correct word and its saved meaning. Exercises ended early review every completed question answered before finishing.
+
+### 8. Explore sentences and pronunciation
 
 - Choose the sound button on word cards or learning cards to hear the Bella voice.
 - Hover or keyboard-focus a word in an example or exercise sentence to load its meaning.
 - Move into the popup and choose **Add** to put an unfamiliar word into the normal vocabulary pipeline.
 - When no card is due, use **Browse All Words** to review translations, examples, and pronunciation without changing SRS scheduling.
 
-### 8. Back up and restore with cloud sync
+### 9. Back up and restore with cloud sync
 
-Open **Account** and either create an account or sign in. New accounts require a unique, case-insensitive username as well as an email and password. Email confirmation is required; after confirming, return to VocabMaster and sign in with either the email address or username. Accounts created before username support can claim one from the signed-in Account page.
+VocabMaster requires an account at startup. New accounts require a unique, case-insensitive username as well as an email and password. Email confirmation is required; after confirming, return to VocabMaster and sign in with either the email address or username. Accounts created before username support can claim one from the signed-in Account page.
 
 SQLite remains the live offline database. While signed in, VocabMaster automatically performs a two-way sync of vocabulary, review progress, exercise history, decks, and portable preferences after local changes, when connectivity returns, at startup, and once per minute. **Sync now** is available for an immediate refresh. The Supabase session is kept in the app's webview storage and refreshed automatically, so reopening the app does not require another sign-in unless the session is revoked or the user signs out.
 
@@ -204,7 +224,7 @@ Distributed binaries can contain the developer's OAuth configuration, so end use
 
 ## Architecture and system design
 
-VocabMaster uses a Tauri desktop shell with a React frontend. TypeScript owns presentation, learning orchestration, authentication, and synchronization; Rust owns native and security-sensitive integrations. SQLite is the offline source of truth and immediate working copy. Supabase is an optional per-user replica used for backup and multi-computer synchronization.
+VocabMaster uses a Tauri desktop shell with a React frontend. TypeScript owns presentation, learning orchestration, authentication, and synchronization; Rust owns native and security-sensitive integrations. Supabase authentication gates access to the application. SQLite is the offline source of truth and immediate working copy after sign-in, while Supabase provides a per-user replica for backup and multi-computer synchronization.
 
 ```mermaid
 flowchart LR
@@ -273,9 +293,10 @@ This second query is important: a card rated Again early in a long session can b
 
 ```text
 Manually selected word IDs or all word IDs from one deck
-  -> choose fill-in-the-blank or unscramble mode
+  -> choose fill-in-the-blank, unscramble, or listening-dictation mode
   -> fill blank: generate with Ollama, validate/retry/fallback, present choices
   -> unscramble: create unique letter tiles, shuffle them, preserve separators
+  -> listening: shuffle words, play cached Bella audio, accept typed recall
   -> persist per-question result
   -> aggregate local statistics
 ```
@@ -302,7 +323,7 @@ Sound button
 | `quiz_results` | Per-question correctness, exercise type, and session identifiers |
 | `decks` | Named, language-specific deck metadata and synchronization identity |
 | `deck_words` | Many-to-many membership between decks and vocabulary words |
-| `settings` | Active learning/translation language pair, Ollama model, quiz size, pair-specific Google sheet, and personal dictionary additions |
+| `settings` | Active learning/translation language pair, Ollama model, pair-specific Google sheet, and personal dictionary additions |
 | `sync_tombstones` | Offline word and deck deletions waiting to be propagated to Supabase |
 
 ### Supabase data model
@@ -346,8 +367,12 @@ Every per-user table has Row-Level Security enabled and forced. Separate read, i
 | **Supabase Edge Functions** | Private username-to-email resolution before password authentication |
 | **supabase-js** | Auth session handling and typed PostgREST access from the desktop frontend |
 | **Ollama** | Local model hosting and generation API |
-| **Llama 3.1 8B Instruct Q4_K_M** | Default LLM for definitions, native-language translations, parts of speech, example sentences, hover meanings, and fill-in-the-blank questions |
+| **Llama 3.1 8B Instruct Q4_K_M** | Default LLM for definitions, translations outside Discover, parts of speech, example sentences, dictionary-sense selection, hover meanings, and fill-in-the-blank questions |
 | **SCOWL v2** | Bundled offline English dictionary used to block likely nonsense before AI generation |
+| **CEFR-J + Octanove profiles** | Licensed B2/C1/C2 proficiency filtering for the English Discover pool |
+| **NAWL + Words CEFR Dataset** | Cross-checked, openly licensed academic C1/C2 supplement for Discover |
+| **A New Word Every Day corpus** | Hand-authored CC0 elevated-vocabulary supplement; practical bands are mapped to estimated C1/C2 |
+| **English Wiktionary + FreeDict** | Offline Turkish candidates that constrain Discover translations and prevent free-form translation hallucinations |
 | **sherpa-onnx** | Native offline ONNX text-to-speech runtime |
 | **KittenTTS Nano v0.8 int8** | Bundled neural English speech model |
 | **Bella voice** | Selected KittenTTS speaker for vocabulary pronunciation |

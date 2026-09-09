@@ -83,6 +83,24 @@ export function spellingLetterCount(word: string): number {
   return Array.from(word).filter(isLetter).length;
 }
 
+export function applySpellingClue(
+  letters: SpellingLetter[],
+  placedLetters: Array<SpellingLetter | null>,
+  targetIndex: number,
+): Array<SpellingLetter | null> {
+  const correctLetter = [...letters]
+    .sort((first, second) => first.sourceIndex - second.sourceIndex)[targetIndex];
+  if (!correctLetter || targetIndex < 0 || targetIndex >= placedLetters.length) {
+    return [...placedLetters];
+  }
+
+  const next = placedLetters.map((letter) => (
+    letter?.id === correctLetter.id ? null : letter
+  ));
+  next[targetIndex] = correctLetter;
+  return next;
+}
+
 export function assembleSpellingAnswer(
   word: string,
   placedLetters: Array<SpellingLetter | null>,

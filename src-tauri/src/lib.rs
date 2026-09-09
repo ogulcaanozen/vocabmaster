@@ -103,6 +103,7 @@ pub fn run() {
             ollama::ollama_generate_sentence,
             ollama::ollama_generate_definition,
             ollama::ollama_generate_learning_content,
+            ollama::ollama_generate_discovery_content,
             ollama::ollama_generate_fill_blank,
             tts::tts_synthesize,
         ])

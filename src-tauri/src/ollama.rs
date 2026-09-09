@@ -29,6 +29,14 @@ pub struct LearningContent {
     pub sentences: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct DiscoveryContentSelection {
+    definition: String,
+    translation_index: usize,
+    part_of_speech: String,
+    sentences: Vec<String>,
+}
+
 fn extract_json(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end = text.rfind('}')? + 1;
@@ -147,6 +155,75 @@ pub async fn ollama_generate_learning_content(
 
     serde_json::from_str::<LearningContent>(json_str)
         .map_err(|e| format!("Failed to parse LLM response: {}. Raw: {}", e, response))
+}
+
+#[tauri::command]
+pub async fn ollama_generate_discovery_content(
+    model: String,
+    word: String,
+    learning_language: String,
+    translation_language: String,
+    cefr_level: String,
+    parts_of_speech: Vec<String>,
+    translation_candidates: Vec<String>,
+) -> Result<LearningContent, String> {
+    if parts_of_speech.is_empty() {
+        return Err("Discovery word has no permitted part of speech".to_string());
+    }
+    if translation_candidates.is_empty() {
+        return Err("Discovery word has no dictionary translations".to_string());
+    }
+
+    let serialized_parts = serde_json::to_string(&parts_of_speech)
+        .map_err(|e| format!("Failed to serialize parts of speech: {e}"))?;
+    let serialized_candidates = serde_json::to_string(&translation_candidates)
+        .map_err(|e| format!("Failed to serialize dictionary translations: {e}"))?;
+    let prompt = format!(
+        "Prepare a vocabulary card for the {cefr_level}-level {learning_language} word \"{word}\".\n\
+         Allowed parts of speech: {serialized_parts}\n\
+         Permitted {translation_language} dictionary equivalents, indexed from zero: {serialized_candidates}\n\n\
+         Choose the most common useful general-language sense that matches one allowed part of speech. \
+         Select the shortest natural dictionary equivalent for that exact sense by its zero-based index. \
+         The translation_index MUST refer to the supplied list; never invent or rewrite a translation.\n\
+         Give one clear {learning_language} definition and exactly three distinct, natural {learning_language} \
+         example sentences of 10-20 words. Every sentence must contain \"{word}\" exactly as spelled.\n\n\
+         Return ONLY valid JSON with no extra text:\n\
+         {{\"definition\":\"...\",\"translation_index\":0,\"part_of_speech\":\"...\",\"sentences\":[\"...\",\"...\",\"...\"]}}"
+    );
+
+    let response = request_ollama(model, prompt, Some("json".to_string())).await?;
+    let json_str = extract_json(&response).unwrap_or(&response);
+    let selection = serde_json::from_str::<DiscoveryContentSelection>(json_str)
+        .map_err(|e| format!("Failed to parse discovery response: {e}. Raw: {response}"))?;
+
+    let selected_translation = translation_candidates
+        .get(selection.translation_index)
+        .ok_or_else(|| {
+            format!(
+                "Ollama selected dictionary translation index {}, but only {} candidates exist",
+                selection.translation_index,
+                translation_candidates.len()
+            )
+        })?
+        .trim()
+        .to_string();
+    let selected_part = parts_of_speech
+        .iter()
+        .find(|part| part.eq_ignore_ascii_case(selection.part_of_speech.trim()))
+        .ok_or_else(|| {
+            format!(
+                "Ollama selected unsupported part of speech: {}",
+                selection.part_of_speech
+            )
+        })?
+        .clone();
+
+    Ok(LearningContent {
+        definition: selection.definition.trim().to_string(),
+        translation: selected_translation,
+        part_of_speech: selected_part,
+        sentences: selection.sentences,
+    })
 }
 
 #[tauri::command]

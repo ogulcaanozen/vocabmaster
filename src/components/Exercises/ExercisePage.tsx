@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { QuizQuestion } from '../../lib/quizGeneration';
 import type { SpellingQuestion } from '../../lib/spellingExercise';
+import { buildListeningReview, buildMultipleChoiceReview } from '../../lib/exerciseReview';
+import type { ListeningQuestion } from '../../lib/listeningExercise';
 import { useExerciseStore } from '../../stores/exerciseStore';
 import { QuizQuestionCard } from '../Quiz/QuizQuestionCard';
 import { QuizResultsPanel } from '../Quiz/QuizResultsPanel';
 import { ExerciseTypeChooser } from './ExerciseTypeChooser';
 import { UnscrambleQuestionCard } from './UnscrambleQuestionCard';
+import { ListeningQuestionCard } from './ListeningQuestionCard';
 
 const PAGE_SIZE = 25;
 
@@ -34,6 +37,7 @@ export function ExercisePage() {
     answers,
     selectedAnswer,
     answerCorrect,
+    finishedEarly,
     loadWords,
     toggleWord,
     setSelectionSource,
@@ -43,6 +47,7 @@ export function ExercisePage() {
     startExercise,
     answerQuestion,
     nextQuestion,
+    finishExercise,
     returnToSelection,
   } = useExerciseStore();
   const [page, setPage] = useState(0);
@@ -64,6 +69,21 @@ export function ExercisePage() {
   );
   const spellingQuestions = questions.filter(
     (question): question is SpellingQuestion => question.type === 'unscramble',
+  );
+  const listeningQuestions = questions.filter(
+    (question): question is ListeningQuestion => question.type === 'listening',
+  );
+  const multipleChoiceReview = useMemo(
+    () => exerciseType === 'fill_blank'
+      ? buildMultipleChoiceReview(fillBlankQuestions, answers, words)
+      : undefined,
+    [answers, exerciseType, fillBlankQuestions, words],
+  );
+  const listeningReview = useMemo(
+    () => exerciseType === 'listening'
+      ? buildListeningReview(listeningQuestions, answers, words)
+      : undefined,
+    [answers, exerciseType, listeningQuestions, words],
   );
 
   if (phase === 'choose_type') {
@@ -112,10 +132,28 @@ export function ExercisePage() {
   if (phase === 'quiz') {
     return (
       <div className="p-8">
-        <h2 className="text-2xl font-bold mb-6">Exercises</h2>
+        <div className="mb-6 flex items-center justify-between gap-4">
+          <h2 className="text-2xl font-bold">Exercises</h2>
+          <button
+            type="button"
+            onClick={finishExercise}
+            className="rounded-lg border border-danger/50 px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10 cursor-pointer"
+          >
+            Finish exercise
+          </button>
+        </div>
         {exerciseType === 'unscramble' ? (
           <UnscrambleQuestionCard
             questions={spellingQuestions}
+            currentIndex={currentIndex}
+            selectedAnswer={selectedAnswer}
+            answerCorrect={answerCorrect}
+            onAnswer={answerQuestion}
+            onNext={nextQuestion}
+          />
+        ) : exerciseType === 'listening' ? (
+          <ListeningQuestionCard
+            questions={listeningQuestions}
             currentIndex={currentIndex}
             selectedAnswer={selectedAnswer}
             answerCorrect={answerCorrect}
@@ -142,8 +180,16 @@ export function ExercisePage() {
         <QuizResultsPanel
           answers={answers}
           onDone={returnToSelection}
-          title={exerciseType === 'unscramble' ? 'Spelling Exercise Complete!' : 'Exercise Complete!'}
+          title={finishedEarly
+            ? 'Exercise Finished'
+            : exerciseType === 'unscramble'
+              ? 'Spelling Exercise Complete!'
+              : exerciseType === 'listening'
+                ? 'Listening Exercise Complete!'
+                : 'Exercise Complete!'}
           doneLabel="Back to word selection"
+          reviewItems={multipleChoiceReview}
+          listeningReviewItems={listeningReview}
         />
       </div>
     );

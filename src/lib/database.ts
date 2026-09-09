@@ -132,6 +132,21 @@ async function runMigrations(db: Database) {
       PRIMARY KEY (deck_id, word_id)
     )
   `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS discovery_cache (
+      word TEXT NOT NULL,
+      learning_language TEXT NOT NULL,
+      translation_language TEXT NOT NULL,
+      definition TEXT NOT NULL,
+      translation TEXT NOT NULL,
+      part_of_speech TEXT NOT NULL,
+      sentences_json TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      content_version INTEGER NOT NULL DEFAULT 2,
+      PRIMARY KEY (word, learning_language, translation_language)
+    )
+  `);
+  await addColumnIfMissing(db, 'discovery_cache', 'content_version', 'INTEGER NOT NULL DEFAULT 1');
   await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_words_sync_id ON words(sync_id) WHERE sync_id IS NOT NULL');
   await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_results_sync_id ON quiz_results(sync_id) WHERE sync_id IS NOT NULL');
   await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_decks_pair_name_ci ON decks(learning_language, translation_language, lower(name))');
@@ -154,8 +169,6 @@ async function runMigrations(db: Database) {
 
   // Default settings (native_language is NOT set here — it's set during first-run setup)
   await db.execute(`INSERT OR IGNORE INTO settings (key, value) VALUES ('ollama_model', 'llama3.1:8b-instruct-q4_K_M')`);
-  await db.execute(`INSERT OR IGNORE INTO settings (key, value) VALUES ('quiz_size', '30')`);
-
   // Fix: update old model name to match installed model
   await db.execute(`UPDATE settings SET value = 'llama3.1:8b-instruct-q4_K_M' WHERE key = 'ollama_model' AND value = 'llama3.1'`);
 
@@ -249,6 +262,13 @@ export interface LearningAvailability {
   total_words: number;
   due_cards: number;
   next_review: string | null;
+}
+
+export interface CachedDiscoveryContent {
+  definition: string;
+  translation: string;
+  part_of_speech: string;
+  sentences: string[];
 }
 
 export async function addWord(
@@ -685,9 +705,73 @@ export async function getGeneratedSentences(wordId: number): Promise<{ sentence:
   );
 }
 
+// ── Discovery Content Cache ──
+
+export async function getCachedDiscoveryContent(
+  word: string,
+  languagePair?: LanguagePair,
+): Promise<CachedDiscoveryContent | null> {
+  const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
+  const rows = await db.select<Array<{
+    definition: string;
+    translation: string;
+    part_of_speech: string;
+    sentences_json: string;
+  }>>(
+    `SELECT definition, translation, part_of_speech, sentences_json
+     FROM discovery_cache
+     WHERE word = ? AND learning_language = ? AND translation_language = ?
+       AND content_version = 2`,
+    [word, pair.learningLanguage, pair.translationLanguage],
+  );
+  const row = rows[0];
+  if (!row) return null;
+
+  try {
+    const sentences: unknown = JSON.parse(row.sentences_json);
+    if (!Array.isArray(sentences) || !sentences.every((item) => typeof item === 'string')) {
+      return null;
+    }
+    return {
+      definition: row.definition,
+      translation: row.translation,
+      part_of_speech: row.part_of_speech,
+      sentences,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedDiscoveryContent(
+  word: string,
+  content: CachedDiscoveryContent,
+  languagePair?: LanguagePair,
+): Promise<void> {
+  const db = await getDb();
+  const pair = languagePair ?? await getLanguagePair();
+  await db.execute(
+    `INSERT OR REPLACE INTO discovery_cache
+     (word, learning_language, translation_language, definition, translation,
+      part_of_speech, sentences_json, generated_at, content_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2)`,
+    [
+      word,
+      pair.learningLanguage,
+      pair.translationLanguage,
+      content.definition,
+      content.translation,
+      content.part_of_speech,
+      JSON.stringify(content.sentences),
+      new Date().toISOString(),
+    ],
+  );
+}
+
 // ── Quiz ──
 
-export type QuizQuestionType = 'fill_blank' | 'unscramble';
+export type QuizQuestionType = 'fill_blank' | 'unscramble' | 'listening';
 
 export async function saveQuizResult(
   sessionId: string,

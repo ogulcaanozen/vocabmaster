@@ -74,6 +74,26 @@ export async function generateLearningContent(
   });
 }
 
+export async function generateDiscoveryContent(
+  model: string,
+  word: string,
+  learningLanguage: string,
+  translationLanguage: string,
+  cefrLevel: 'B2' | 'C1' | 'C2',
+  partsOfSpeech: string[],
+  translationCandidates: string[],
+): Promise<LearningContent> {
+  return await invoke<LearningContent>('ollama_generate_discovery_content', {
+    model,
+    word,
+    learningLanguage,
+    translationLanguage,
+    cefrLevel,
+    partsOfSpeech,
+    translationCandidates,
+  });
+}
+
 export async function generateFillBlank(
   model: string,
   word: string,

@@ -1,4 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  DISCOVERY_LEVEL_COUNTS,
+  getDiscoveryLevels,
+  updateDiscoveryLevels,
+} from '../../lib/discovery';
+import {
+  DEFAULT_DISCOVERY_LEVELS,
+  DISCOVERY_LEVELS,
+  type DiscoveryLevel,
+} from '../../lib/discoveryLevels';
 import {
   LANGUAGE_OPTIONS,
   languageOption,
@@ -14,6 +24,28 @@ export function SettingsPage() {
   const savePair = useLanguageStore((state) => state.savePair);
   const [draft, setDraft] = useState<LanguagePair>(storedPair);
   const [saved, setSaved] = useState(false);
+  const [levelDraft, setLevelDraft] = useState<DiscoveryLevel[]>([
+    ...DEFAULT_DISCOVERY_LEVELS,
+  ]);
+  const [levelsLoading, setLevelsLoading] = useState(true);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getDiscoveryLevels()
+      .then((levels) => {
+        if (!cancelled) setLevelDraft(levels);
+      })
+      .catch((loadError) => {
+        if (!cancelled) setSettingsError(String(loadError));
+      })
+      .finally(() => {
+        if (!cancelled) setLevelsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const setLearningLanguage = (learningLanguage: SupportedLanguage) => {
     setSaved(false);
@@ -35,9 +67,29 @@ export function SettingsPage() {
     }));
   };
 
+  const toggleDiscoveryLevel = (level: DiscoveryLevel) => {
+    setSaved(false);
+    setLevelDraft((current) => {
+      const selected = current.includes(level);
+      if (selected && current.length === 1) return current;
+      const next = selected
+        ? current.filter((item) => item !== level)
+        : [...current, level];
+      return DISCOVERY_LEVELS.filter((item) => next.includes(item));
+    });
+  };
+
   const handleSave = async () => {
-    await savePair(draft);
-    setSaved(true);
+    setSettingsError(null);
+    try {
+      await Promise.all([
+        savePair(draft),
+        updateDiscoveryLevels(levelDraft),
+      ]);
+      setSaved(true);
+    } catch (saveError) {
+      setSettingsError(String(saveError));
+    }
   };
 
   const learning = languageOption(draft.learningLanguage);
@@ -106,19 +158,76 @@ export function SettingsPage() {
           </p>
         </div>
 
+        <div className="border-t border-surface-lighter pt-6">
+          <div>
+            <h3 className="font-semibold text-text">Discover vocabulary levels</h3>
+            <p className="mt-1 text-sm leading-relaxed text-text-muted">
+              Choose which English levels can appear in Discover. At least one level must remain enabled.
+            </p>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {DISCOVERY_LEVELS.map((level) => {
+              const selected = levelDraft.includes(level);
+              const onlySelected = selected && levelDraft.length === 1;
+              const description = level === 'B2'
+                ? 'Upper-intermediate'
+                : level === 'C1'
+                  ? 'Advanced'
+                  : 'Mastery';
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={`${selected ? 'Disable' : 'Enable'} ${level} discovery words`}
+                  onClick={() => toggleDiscoveryLevel(level)}
+                  disabled={levelsLoading || onlySelected}
+                  className={`rounded-xl border p-4 text-left transition-colors ${
+                    selected
+                      ? 'border-success bg-success/15 text-text'
+                      : 'border-surface-lighter bg-surface-light text-text-muted hover:border-primary/50'
+                  } disabled:cursor-not-allowed`}
+                >
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="text-lg font-bold">{level}</span>
+                    <span className={`flex h-5 w-5 items-center justify-center rounded border text-xs ${
+                      selected
+                        ? 'border-success bg-success text-white'
+                        : 'border-text-dim'
+                    }`}>
+                      {selected ? '✓' : ''}
+                    </span>
+                  </span>
+                  <span className="mt-2 block text-xs">{description}</span>
+                  <span className="mt-1 block text-xs text-text-dim">
+                    {DISCOVERY_LEVEL_COUNTS[level].toLocaleString()} words
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="mt-3 text-xs text-text-dim">
+            B2 is off by default, so new users begin with the C1 and C2 collections.
+          </p>
+        </div>
+
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleSave}
-            disabled={loading}
+            disabled={loading || levelsLoading}
             className="rounded-lg bg-primary px-5 py-2.5 font-medium text-white hover:bg-primary-dark disabled:opacity-50 cursor-pointer"
           >
-            {loading ? 'Saving…' : 'Save language settings'}
+            {loading ? 'Saving…' : 'Save settings'}
           </button>
           {saved && <span className="text-sm text-success">Settings saved.</span>}
         </div>
 
-        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {(error || settingsError) && (
+          <p role="alert" className="text-sm text-danger">{settingsError ?? error}</p>
+        )}
       </section>
 
       {draft.learningLanguage === 'Turkish' && (

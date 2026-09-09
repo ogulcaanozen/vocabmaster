@@ -11,10 +11,16 @@ import {
 import { normalizeVocabularyTerm } from '../lib/languages';
 import { generateQuizQuestions, type QuizQuestion } from '../lib/quizGeneration';
 import { createSpellingQuestions, type SpellingQuestion } from '../lib/spellingExercise';
+import type { RecordedExerciseAnswer } from '../lib/exerciseReview';
+import {
+  createListeningQuestions,
+  isListeningAnswerCorrect,
+  type ListeningQuestion,
+} from '../lib/listeningExercise';
 
-export type ExerciseType = 'fill_blank' | 'unscramble';
+export type ExerciseType = 'fill_blank' | 'unscramble' | 'listening';
 export type ExerciseSelectionSource = 'words' | 'deck';
-export type ExerciseQuestion = QuizQuestion | SpellingQuestion;
+export type ExerciseQuestion = QuizQuestion | SpellingQuestion | ListeningQuestion;
 export type ExercisePhase = 'select' | 'choose_type' | 'preparing' | 'quiz' | 'results';
 
 interface ExerciseState {
@@ -31,10 +37,11 @@ interface ExerciseState {
   preparationTotal: number;
   questions: ExerciseQuestion[];
   currentIndex: number;
-  answers: { wordId: number; correct: boolean }[];
+  answers: RecordedExerciseAnswer[];
   sessionId: string;
   selectedAnswer: string | null;
   answerCorrect: boolean | null;
+  finishedEarly: boolean;
   loadWords: () => Promise<void>;
   toggleWord: (wordId: number) => void;
   setSelectionSource: (source: ExerciseSelectionSource) => void;
@@ -44,6 +51,7 @@ interface ExerciseState {
   startExercise: (exerciseType: ExerciseType) => Promise<void>;
   answerQuestion: (answer: string) => void;
   nextQuestion: () => void;
+  finishExercise: () => void;
   returnToSelection: () => void;
   resetForLanguagePair: () => void;
 }
@@ -68,6 +76,7 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
   sessionId: '',
   selectedAnswer: null,
   answerCorrect: null,
+  finishedEarly: false,
 
   loadWords: async () => {
     set({ loadingWords: true, error: null });
@@ -154,12 +163,27 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
       return;
     }
 
-    if (exerciseType === 'unscramble') {
-      const questions = createSpellingQuestions(selectedWords);
+    if (exerciseType === 'unscramble' || exerciseType === 'listening') {
+      if (
+        exerciseType === 'listening'
+        && selectedWords.some((word) => word.learning_language !== 'English')
+      ) {
+        set({
+          phase: 'choose_type',
+          error: 'Listening Dictation currently requires English learning words because Bella is an English voice.',
+        });
+        return;
+      }
+
+      const questions = exerciseType === 'unscramble'
+        ? createSpellingQuestions(selectedWords)
+        : createListeningQuestions(selectedWords);
       if (questions.length === 0) {
         set({
           phase: 'choose_type',
-          error: 'No spelling questions could be created from the selected words.',
+          error: exerciseType === 'unscramble'
+            ? 'No spelling questions could be created from the selected words.'
+            : 'No listening questions could be created from the selected words.',
         });
         return;
       }
@@ -173,13 +197,14 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
         sessionId: crypto.randomUUID(),
         selectedAnswer: null,
         answerCorrect: null,
+        finishedEarly: false,
         preparationCompleted: 0,
         preparationTotal: 0,
       });
       return;
     }
 
-    const defaultTotal = Math.min(30, selectedWords.length * 3);
+    const questionCount = selectedWords.length;
     set({
       phase: 'preparing',
       exerciseType,
@@ -190,24 +215,16 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
       selectedAnswer: null,
       answerCorrect: null,
       preparationCompleted: 0,
-      preparationTotal: defaultTotal,
+      preparationTotal: questionCount,
+      finishedEarly: false,
     });
 
     try {
-      const [modelSetting, quizSizeSetting] = await Promise.all([
-        getSetting('ollama_model'),
-        getSetting('quiz_size'),
-      ]);
-      const configuredQuizSize = parseInt(quizSizeSetting ?? '30');
-      const questionCount = Number.isFinite(configuredQuizSize) && configuredQuizSize > 0
-        ? Math.min(configuredQuizSize, selectedWords.length * 3)
-        : defaultTotal;
-      set({ preparationTotal: questionCount });
+      const modelSetting = await getSetting('ollama_model');
 
       const questions = await generateQuizQuestions(
         modelSetting ?? DEFAULT_MODEL,
         selectedWords,
-        questionCount,
         (completed, total) => set({
           preparationCompleted: completed,
           preparationTotal: total,
@@ -240,18 +257,23 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
     if (state.selectedAnswer !== null) return;
     const question = state.questions[state.currentIndex];
     if (!question) return;
-    const correct = question.type === 'unscramble'
-      ? normalizeVocabularyTerm(
-        answer,
-        state.words.find((word) => word.id === question.wordId)?.learning_language ?? 'English',
-      ) === normalizeVocabularyTerm(
-        question.correctWord,
-        state.words.find((word) => word.id === question.wordId)?.learning_language ?? 'English',
-      )
-      : answer === question.correctWord;
+    const learningLanguage = state.words.find(
+      (word) => word.id === question.wordId,
+    )?.learning_language ?? 'English';
+    const correct = question.type === 'fill_blank'
+      ? answer === question.correctWord
+      : question.type === 'listening'
+        ? isListeningAnswerCorrect(answer, question.correctWord, learningLanguage)
+        : normalizeVocabularyTerm(answer, learningLanguage)
+          === normalizeVocabularyTerm(question.correctWord, learningLanguage);
     void saveQuizResult(state.sessionId, question.wordId, correct, question.type);
     set({
-      answers: [...state.answers, { wordId: question.wordId, correct }],
+      answers: [...state.answers, {
+        questionIndex: state.currentIndex,
+        wordId: question.wordId,
+        selectedAnswer: answer,
+        correct,
+      }],
       selectedAnswer: answer,
       answerCorrect: correct,
     });
@@ -261,7 +283,7 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
     const state = get();
     if (state.selectedAnswer === null) return;
     if (state.currentIndex + 1 >= state.questions.length) {
-      set({ phase: 'results' });
+      set({ phase: 'results', finishedEarly: false });
       return;
     }
     set({
@@ -269,6 +291,11 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
       selectedAnswer: null,
       answerCorrect: null,
     });
+  },
+
+  finishExercise: () => {
+    if (get().phase !== 'quiz') return;
+    set({ phase: 'results', finishedEarly: true });
   },
 
   returnToSelection: () => set({
@@ -281,6 +308,7 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
     answerCorrect: null,
     preparationCompleted: 0,
     preparationTotal: 0,
+    finishedEarly: false,
   }),
 
   resetForLanguagePair: () => set({
@@ -301,5 +329,6 @@ export const useExerciseStore = create<ExerciseState>((set, get) => ({
     sessionId: '',
     selectedAnswer: null,
     answerCorrect: null,
+    finishedEarly: false,
   }),
 }));

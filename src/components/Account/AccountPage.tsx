@@ -168,14 +168,17 @@ export function AccountPage() {
     : Boolean(email.trim() && usernameInput.trim()) && password.length >= 6;
 
   return (
-    <div className="mx-auto max-w-xl p-8">
-      <h2 className="mb-2 text-2xl font-bold text-text">Account & cloud sync</h2>
-      <p className="mb-7 text-sm text-text-muted">
-        Create a free VocabMaster account to restore your words and learning progress on another computer.
-        You can continue using the app locally without signing in.
-      </p>
+    <div className="flex min-h-screen items-center justify-center bg-bg p-8">
+      <div className="w-full max-w-xl">
+        <div className="mb-7 text-center">
+          <h1 className="text-3xl font-bold tracking-tight text-primary-light">VocabMaster</h1>
+          <h2 className="mt-4 text-2xl font-bold text-text">Sign in to continue</h2>
+          <p className="mt-2 text-sm text-text-muted">
+            Sign in or create an account to use your vocabulary library and keep progress synchronized.
+          </p>
+        </div>
 
-      <section className="rounded-xl border border-surface-lighter bg-surface p-6">
+        <section className="rounded-xl border border-surface-lighter bg-surface p-6">
         <div className="mb-6 grid grid-cols-2 rounded-lg bg-bg p-1">
           <button
             type="button"
@@ -275,7 +278,8 @@ export function AccountPage() {
             {authLoading ? 'Please wait…' : mode === 'sign_in' ? 'Sign in' : 'Create account'}
           </button>
         </form>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useLanguageStore } from '../../stores/languageStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useCloudSyncStore } from '../../stores/cloudSyncStore';
 
-export type Page = 'words' | 'decks' | 'learn' | 'exercises' | 'translate' | 'stats' | 'settings' | 'account';
+export type Page = 'words' | 'discover' | 'decks' | 'learn' | 'exercises' | 'translate' | 'stats' | 'settings' | 'account';
 
 interface SidebarProps {
   currentPage: Page;
@@ -34,6 +34,7 @@ export function Sidebar({ currentPage, onNavigate }: SidebarProps) {
   }, []);
 
   const items: { id: Page; label: string; icon: string }[] = [
+    { id: 'discover', label: 'Discover', icon: '✨' },
     { id: 'words', label: 'Words', icon: '📚' },
     { id: 'decks', label: 'Decks', icon: '🗂️' },
     { id: 'learn', label: 'Learn', icon: '🧠' },

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import {
+  applySpellingClue,
   assembleSpellingAnswer,
   createJumbledLetters,
   spellingLetterCount,
@@ -38,6 +39,7 @@ function UnscrambleQuestion({
   const [placedLetters, setPlacedLetters] = useState<Array<SpellingLetter | null>>(
     () => Array.from({ length: spellingLetterCount(question.correctWord) }, () => null),
   );
+  const [revealedSlots, setRevealedSlots] = useState<Set<number>>(() => new Set());
   const answered = selectedAnswer !== null;
   const complete = placedLetters.every(Boolean);
   const progress = ((currentIndex + 1) / totalQuestions) * 100;
@@ -46,6 +48,11 @@ function UnscrambleQuestion({
     [placedLetters],
   );
   const availableLetters = letters.filter((letter) => !placedIds.has(letter.id));
+  const nextClueSlot = placedLetters.findIndex((_letter, index) => !revealedSlots.has(index));
+  const movablePlacedLetterCount = placedLetters.reduce(
+    (count, letter, index) => count + (letter && !revealedSlots.has(index) ? 1 : 0),
+    0,
+  );
 
   useEffect(() => {
     if (answerCorrect !== true) return;
@@ -54,12 +61,13 @@ function UnscrambleQuestion({
   }, [answerCorrect, onNext]);
 
   const placeLetter = (letterId: string, targetIndex: number) => {
-    if (answered) return;
+    if (answered || revealedSlots.has(targetIndex)) return;
     const letter = letters.find((item) => item.id === letterId);
     if (!letter) return;
 
     setPlacedLetters((current) => {
       const sourceIndex = current.findIndex((item) => item?.id === letterId);
+      if (sourceIndex >= 0 && revealedSlots.has(sourceIndex)) return current;
       if (sourceIndex === targetIndex) return current;
       const next = [...current];
       const displaced = next[targetIndex] ?? null;
@@ -71,8 +79,11 @@ function UnscrambleQuestion({
 
   const removeLetter = (letterId: string) => {
     if (answered) return;
-    setPlacedLetters((current) =>
-      current.map((letter) => letter?.id === letterId ? null : letter));
+    setPlacedLetters((current) => {
+      const sourceIndex = current.findIndex((letter) => letter?.id === letterId);
+      if (sourceIndex < 0 || revealedSlots.has(sourceIndex)) return current;
+      return current.map((letter) => letter?.id === letterId ? null : letter);
+    });
   };
 
   const placeInFirstAvailableSlot = (letterId: string) => {
@@ -100,6 +111,12 @@ function UnscrambleQuestion({
     onAnswer(assembleSpellingAnswer(question.correctWord, placedLetters));
   };
 
+  const revealNextLetter = () => {
+    if (answered || nextClueSlot < 0) return;
+    setPlacedLetters((current) => applySpellingClue(letters, current, nextClueSlot));
+    setRevealedSlots((current) => new Set(current).add(nextClueSlot));
+  };
+
   let letterSlotIndex = 0;
   const answerSlots = Array.from(question.correctWord).map((character, characterIndex) => {
     if (!isLetter(character)) {
@@ -123,6 +140,8 @@ function UnscrambleQuestion({
       ? 'border-success bg-success/15'
       : answerCorrect === false
         ? 'border-danger bg-danger/15'
+        : revealedSlots.has(slotIndex)
+          ? 'border-warning bg-warning/15'
         : placed
           ? 'border-primary bg-primary/15'
           : 'border-dashed border-surface-lighter bg-bg/30';
@@ -139,12 +158,15 @@ function UnscrambleQuestion({
         {placed ? (
           <button
             type="button"
-            draggable={!answered}
+            draggable={!answered && !revealedSlots.has(slotIndex)}
             onDragStart={(event) => handleDragStart(event, placed.id)}
             onClick={() => removeLetter(placed.id)}
-            disabled={answered}
+            disabled={answered || revealedSlots.has(slotIndex)}
             className="flex h-full w-full items-center justify-center rounded-lg text-xl font-bold uppercase text-text cursor-grab active:cursor-grabbing disabled:cursor-default"
-            aria-label={'Placed letter ' + placed.letter + '. Click to return it.'}
+            aria-label={revealedSlots.has(slotIndex)
+              ? 'Clue letter ' + placed.letter + '. This letter is locked.'
+              : 'Placed letter ' + placed.letter + '. Click to return it.'}
+            title={revealedSlots.has(slotIndex) ? 'Revealed by clue' : undefined}
           >
             {placed.letter}
           </button>
@@ -246,16 +268,29 @@ function UnscrambleQuestion({
 
         {!answered && (
           <div className="mt-6 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => setPlacedLetters(
-                Array.from({ length: spellingLetterCount(question.correctWord) }, () => null),
-              )}
-              disabled={placedIds.size === 0}
-              className="rounded-lg px-4 py-2.5 text-sm text-text-muted hover:bg-surface-light hover:text-text disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-            >
-              Clear
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={revealNextLetter}
+                disabled={nextClueSlot < 0}
+                className="rounded-lg border border-warning/50 bg-warning/10 px-4 py-2.5 text-sm font-medium text-warning transition-colors hover:bg-warning/20 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                💡 Clue
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlacedLetters((current) => current.map(
+                  (letter, index) => revealedSlots.has(index) ? letter : null,
+                ))}
+                disabled={movablePlacedLetterCount === 0}
+                className="rounded-lg px-4 py-2.5 text-sm text-text-muted hover:bg-surface-light hover:text-text disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                Clear
+              </button>
+              <span className="text-xs text-text-dim">
+                Clues reveal and lock letters from the left.
+              </span>
+            </div>
             <button
               type="button"
               onClick={submitAnswer}

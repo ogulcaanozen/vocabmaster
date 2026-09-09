@@ -18,16 +18,15 @@ export interface QuizQuestion {
 export async function generateQuizQuestions(
   model: string,
   words: QuizSourceWord[],
-  requestedQuestionCount: number,
   onProgress?: (completed: number, total: number) => void,
 ): Promise<QuizQuestion[]> {
   if (words.length < 2) return [];
 
-  const total = Math.min(requestedQuestionCount, words.length * 3);
+  const total = words.length;
   const allWords = words.map((word) => word.word);
   const questions: QuizQuestion[] = [];
-  for (let index = 0; index < total; index += 1) {
-    const source = words[index % words.length];
+  for (let index = 0; index < words.length; index += 1) {
+    const source = words[index];
     if (!source) continue;
     try {
       const sentence = await generateValidatedFillBlankWithRetry(
@@ -47,8 +46,10 @@ export async function generateQuizQuestions(
         options: [...distractors, source.word].sort(() => Math.random() - 0.5),
         wordId: source.id,
       });
-    } catch {
-      // Invalid questions are retried by the validator and omitted only if no valid fallback exists.
+    } catch (error) {
+      throw new Error(
+        `A valid fill-in-the-blank question could not be created for “${source.word}”. ${String(error)}`,
+      );
     } finally {
       onProgress?.(index + 1, total);
     }

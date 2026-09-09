@@ -10,6 +10,7 @@ import { ExercisePage } from './components/Exercises/ExercisePage';
 import { SettingsPage } from './components/Settings/SettingsPage';
 import { AccountPage } from './components/Account/AccountPage';
 import { DecksPage } from './components/Decks/DecksPage';
+import { DiscoverPage } from './components/Discover/DiscoverPage';
 import { isFirstRun, LOCAL_DATA_CHANGED_EVENT } from './lib/database';
 import { backfillMissingLearningContent } from './lib/learningContent';
 import { usePronunciationStore } from './stores/pronunciationStore';
@@ -23,8 +24,8 @@ import { useCloudSyncStore } from './stores/cloudSyncStore';
 import { useDeckStore } from './stores/deckStore';
 
 function App() {
-  const [page, setPage] = useState<Page>('words');
-  const [setupDone, setSetupDone] = useState<boolean | null>(null);
+  const [page, setPage] = useState<Page>('discover');
+  const [setupState, setSetupState] = useState<{ userId: string; done: boolean } | null>(null);
   const stopPronunciation = usePronunciationStore((state) => state.stop);
   const pair = useLanguageStore((state) => state.pair);
   const languagesInitialized = useLanguageStore((state) => state.initialized);
@@ -34,20 +35,26 @@ function App() {
   const initializeAuth = useAuthStore((state) => state.initialize);
   const syncNow = useCloudSyncStore((state) => state.syncNow);
   const pairKey = languagePairKey(pair);
+  const setupDone = setupState?.userId === userId ? setupState.done : null;
 
   useEffect(() => {
     void initializeAuth();
   }, [initializeAuth]);
 
   useEffect(() => {
+    if (!authInitialized || !userId) return;
+    let cancelled = false;
     void isFirstRun().then(async (first) => {
       if (!first) await loadPair();
-      setSetupDone(!first);
+      if (!cancelled) setSetupState({ userId, done: !first });
     });
-  }, [loadPair]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authInitialized, loadPair, userId]);
 
   useEffect(() => {
-    if (!setupDone || !languagesInitialized) return;
+    if (!userId || !setupDone || !languagesInitialized) return;
     stopPronunciation();
     useSessionStore.getState().reset();
     useExerciseStore.getState().resetForLanguagePair();
@@ -56,7 +63,7 @@ function App() {
     void useWordStore.getState().fetchWords();
     // Repair older imports for the active language pair without delaying navigation.
     void backfillMissingLearningContent();
-  }, [languagesInitialized, pairKey, setupDone, stopPronunciation]);
+  }, [languagesInitialized, pairKey, setupDone, stopPronunciation, userId]);
 
   useEffect(() => {
     stopPronunciation();
@@ -86,18 +93,29 @@ function App() {
     };
   }, [setupDone, syncNow, userId]);
 
-  // Loading state while checking
+  // Never mount application features until the persisted auth session is known.
+  if (!authInitialized) {
+    return (
+      <div className="h-screen bg-bg flex items-center justify-center">
+        <div className="text-text-dim">Checking your account…</div>
+      </div>
+    );
+  }
+
+  // Authentication is required. The sidebar and feature pages stay unmounted.
+  if (!userId) return <AccountPage />;
+
   if (setupDone === null) {
     return (
       <div className="h-screen bg-bg flex items-center justify-center">
-        <div className="text-text-dim">Loading...</div>
+        <div className="text-text-dim">Loading your library…</div>
       </div>
     );
   }
 
   // First run — show language selection
   if (!setupDone) {
-    return <LanguageSelect onComplete={() => setSetupDone(true)} />;
+    return <LanguageSelect onComplete={() => setSetupState({ userId, done: true })} />;
   }
 
   return (
@@ -105,6 +123,7 @@ function App() {
       <Sidebar currentPage={page} onNavigate={setPage} />
       <main className="min-w-0 flex-1 overflow-y-auto">
         {page === 'words' && <WordManager />}
+        {page === 'discover' && <DiscoverPage />}
         {page === 'decks' && <DecksPage />}
         {page === 'learn' && <LearningPage />}
         {page === 'exercises' && <ExercisePage />}

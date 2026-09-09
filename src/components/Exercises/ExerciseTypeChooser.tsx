@@ -37,7 +37,7 @@ export function ExerciseTypeChooser({
         </p>
       )}
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         <button
           type="button"
           onClick={() => onSelect('fill_blank')}
@@ -76,6 +76,31 @@ export function ExerciseTypeChooser({
           </span>
           <span className="mt-5 inline-flex items-center text-sm font-medium text-success">
             Choose word unscramble <span className="ml-2 transition-transform group-hover:translate-x-1">→</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelect('listening')}
+          disabled={learningLanguage !== 'English'}
+          className="group rounded-2xl border border-surface-lighter bg-surface p-6 text-left transition-all hover:-translate-y-1 hover:border-warning hover:bg-surface-light hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 cursor-pointer"
+        >
+          <span className="mb-5 flex min-h-17 items-center justify-center rounded-xl border border-surface-lighter bg-bg/40 p-4">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-warning/50 bg-warning/10 text-2xl text-warning">
+              🔊
+            </span>
+          </span>
+          <span className="block text-xl font-semibold text-text">Listening Dictation</span>
+          <span className="mt-2 block text-sm leading-relaxed text-text-muted">
+            Hear Bella pronounce a word, then type the word you heard.
+          </span>
+          <span className="mt-5 inline-flex items-center text-sm font-medium text-warning">
+            {learningLanguage === 'English'
+              ? 'Choose listening dictation'
+              : 'Available for English learning words'}
+            {learningLanguage === 'English' && (
+              <span className="ml-2 transition-transform group-hover:translate-x-1">→</span>
+            )}
           </span>
         </button>
       </div>

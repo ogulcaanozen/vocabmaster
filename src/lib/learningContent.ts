@@ -9,18 +9,21 @@ import {
 import {
   checkOllama,
   generateDefinition,
+  generateDiscoveryContent,
   generateFillBlank,
   generateLearningContent,
   generateSentence,
   type LearningContent,
   type WordInfo,
 } from './tauriCommands';
+import type { DiscoveryEntry } from './discovery';
 import { createFallbackFillBlank, validateFillBlankQuestion } from './fillBlankValidation';
 import { languagePairKey, type LanguagePair, type SupportedLanguage } from './languages';
 import { sentenceContainsVocabularyTerm } from './vocabularyTermMatching';
 
 const DEFAULT_MODEL = 'llama3.1:8b-instruct-q4_K_M';
 const GENERATION_ATTEMPTS = 3;
+const DISCOVERY_SENTENCE_REPAIR_ATTEMPTS = 8;
 const BACKFILL_HEALTH_ATTEMPTS = 10;
 
 let generationQueue: Promise<void> = Promise.resolve();
@@ -57,26 +60,50 @@ async function withRetry<T>(operation: () => Promise<T>): Promise<T> {
   throw lastError;
 }
 
+function cleanLearningContentFields(content: LearningContent): Omit<LearningContent, 'sentences'> {
+  const cleaned = {
+    definition: content.definition.trim(),
+    translation: content.translation.trim(),
+    part_of_speech: content.part_of_speech.trim(),
+  };
+  if (!cleaned.definition || !cleaned.translation || !cleaned.part_of_speech) {
+    throw new Error('Ollama returned incomplete learning content.');
+  }
+  return cleaned;
+}
+
+function validExampleSentences(
+  sentences: string[],
+  word: string,
+  learningLanguage: SupportedLanguage,
+): string[] {
+  return [...new Set(sentences.map((sentence) => sentence.trim()).filter(Boolean))]
+    .filter((sentence) => sentenceContainsVocabularyTerm(sentence, word, learningLanguage));
+}
+
 function cleanLearningContent(
   content: LearningContent,
   word: string,
   learningLanguage: SupportedLanguage,
 ): LearningContent {
-  const sentences = [...new Set(content.sentences.map((sentence) => sentence.trim()).filter(Boolean))]
-    .filter((sentence) => sentenceContainsVocabularyTerm(sentence, word, learningLanguage));
+  const fields = cleanLearningContentFields(content);
+  const sentences = validExampleSentences(content.sentences, word, learningLanguage);
   const cleaned = {
-    definition: content.definition.trim(),
-    translation: content.translation.trim(),
-    part_of_speech: content.part_of_speech.trim(),
+    ...fields,
     sentences: sentences.slice(0, 3),
   };
-  if (!cleaned.definition || !cleaned.translation || !cleaned.part_of_speech) {
-    throw new Error('Ollama returned incomplete learning content.');
-  }
   if (cleaned.sentences.length !== 3) {
     throw new Error('Ollama did not return three distinct examples containing the vocabulary term.');
   }
   return cleaned;
+}
+
+function fallbackDiscoverySentences(word: string): string[] {
+  return [
+    `In this lesson, ${word} expresses the particular meaning described in the definition above.`,
+    `The teacher wrote ${word} on the board and explained its meaning to the class.`,
+    `A learner practiced ${word} several times before using it confidently in conversation.`,
+  ];
 }
 
 function cleanWordInfo(content: WordInfo): WordInfo {
@@ -108,6 +135,68 @@ export async function generateLearningContentWithRetry(
       languagePair.learningLanguage,
     )),
   );
+}
+
+export async function generateDiscoveryContentWithRetry(
+  model: string,
+  entry: DiscoveryEntry,
+  languagePair: LanguagePair,
+): Promise<LearningContent> {
+  return await enqueueGeneration(async () => {
+    const generated = await withRetry(() => generateDiscoveryContent(
+        model,
+        entry.word,
+        languagePair.learningLanguage,
+        languagePair.translationLanguage,
+        entry.level,
+        entry.partsOfSpeech,
+        entry.translationCandidates,
+      ));
+    const fields = cleanLearningContentFields(generated);
+    const sentences = validExampleSentences(
+      generated.sentences,
+      entry.word,
+      languagePair.learningLanguage,
+    ).slice(0, 3);
+
+    // A valid definition and dictionary translation should not be discarded just
+    // because the model inflected the word, omitted it, or repeated an example.
+    // Repair only the missing examples with the stricter one-sentence prompt.
+    for (
+      let attempt = 0;
+      sentences.length < 3 && attempt < DISCOVERY_SENTENCE_REPAIR_ATTEMPTS;
+      attempt += 1
+    ) {
+      try {
+        const candidate = (await generateSentence(
+          model,
+          entry.word,
+          languagePair.learningLanguage,
+        )).trim();
+        if (
+          candidate
+          && !sentences.includes(candidate)
+          && sentenceContainsVocabularyTerm(
+            candidate,
+            entry.word,
+            languagePair.learningLanguage,
+          )
+        ) {
+          sentences.push(candidate);
+        }
+      } catch {
+        // Keep attempting repairs; deterministic local fallbacks below guarantee
+        // that one malformed batch never leaves Discover with an empty page.
+      }
+    }
+
+    for (const fallback of fallbackDiscoverySentences(entry.word)) {
+      if (sentences.length >= 3) break;
+      if (!sentences.includes(fallback)) sentences.push(fallback);
+    }
+
+    return { ...fields, sentences: sentences.slice(0, 3) };
+  });
 }
 
 export async function generateDefinitionWithRetry(

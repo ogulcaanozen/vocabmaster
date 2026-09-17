@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Word } from '../lib/database';
+import type { WordWithProgress } from '../lib/database';
 import {
   addCustomEnglishWord,
   addWord as dbAddWord,
@@ -9,6 +9,7 @@ import {
   getSetting,
   getWordsWithSrs,
   saveGeneratedSentences,
+  updateWordMeanings as dbUpdateWordMeanings,
 } from '../lib/database';
 import { isKnownEnglishWord, normalizeEnglishWord } from '../lib/englishDictionary';
 import { generateLearningContentWithRetry } from '../lib/learningContent';
@@ -29,11 +30,12 @@ export interface AddWordOptions {
 }
 
 interface WordState {
-  words: (Word & { status?: string; next_review?: string })[];
+  words: WordWithProgress[];
   loading: boolean;
   error: string | null;
   fetchWords: () => Promise<void>;
   addWord: (word: string, options?: AddWordOptions) => Promise<AddWordResult>;
+  updateWordMeanings: (wordId: number, definition: string, translation: string) => Promise<boolean>;
   deleteWord: (wordId: number) => Promise<void>;
   resetForLanguagePair: () => void;
   clearError: () => void;
@@ -124,6 +126,18 @@ export const useWordStore = create<WordState>((set, get) => ({
     } catch (e) {
       set({ error: String(e), loading: false });
       return 'failed';
+    }
+  },
+
+  updateWordMeanings: async (wordId, definition, translation) => {
+    set({ error: null });
+    try {
+      await dbUpdateWordMeanings(wordId, definition, translation);
+      await get().fetchWords();
+      return true;
+    } catch (e) {
+      set({ error: String(e) });
+      return false;
     }
   },
 

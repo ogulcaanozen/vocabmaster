@@ -5,7 +5,7 @@ import { useLanguageStore } from '../../stores/languageStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useCloudSyncStore } from '../../stores/cloudSyncStore';
 
-export type Page = 'words' | 'discover' | 'decks' | 'learn' | 'exercises' | 'translate' | 'stats' | 'settings' | 'account';
+export type Page = 'words' | 'discover' | 'decks' | 'learn' | 'exercises' | 'translate' | 'stats' | 'achievements' | 'settings' | 'account';
 
 interface SidebarProps {
   currentPage: Page;
@@ -41,6 +41,7 @@ export function Sidebar({ currentPage, onNavigate }: SidebarProps) {
     { id: 'exercises', label: 'Exercises', icon: '✏️' },
     { id: 'translate', label: 'Google Translate', icon: '🌐' },
     { id: 'stats', label: 'Stats', icon: '📊' },
+    { id: 'achievements', label: 'Achievements', icon: '🏆' },
     { id: 'settings', label: 'Settings', icon: '⚙️' },
     { id: 'account', label: 'Account', icon: '☁️' },
   ];
@@ -51,7 +52,7 @@ export function Sidebar({ currentPage, onNavigate }: SidebarProps) {
         <h1 className="text-xl font-bold text-primary-light tracking-tight">VocabMaster</h1>
       </div>
 
-      <nav className="flex-1 p-3 space-y-1">
+      <nav className="flex-1 overflow-y-auto p-3 space-y-1">
         {items.map((item) => (
           <button
             key={item.id}

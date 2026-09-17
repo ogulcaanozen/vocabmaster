@@ -1,6 +1,12 @@
 import type Database from '@tauri-apps/plugin-sql';
-import { getDb } from './database';
+import { getDb, refreshAllWordMastery } from './database';
 import { supabase } from './supabase';
+import {
+  ACHIEVEMENT_UNLOCKS_SETTING,
+  mergeAchievementUnlocks,
+  serializeAchievementUnlocks,
+  parseAchievementUnlocks,
+} from './achievements';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -21,6 +27,8 @@ interface LocalWordRow {
   next_review: string | null;
   last_reviewed: string | null;
   status: string | null;
+  easy_ever: number | null;
+  learned_at: string | null;
 }
 
 interface LocalWord extends LocalWordRow {
@@ -114,6 +122,7 @@ const SYNCED_PREFERENCE_KEYS = new Set([
   'custom_english_words',
   'discovery_history_v1',
   'discovery_levels_v1',
+  ACHIEVEMENT_UNLOCKS_SETTING,
 ]);
 
 const CLOUD_BOUND_USER_KEY = 'cloud_bound_user_id';
@@ -146,6 +155,10 @@ function nullableString(value: unknown): string | null {
 
 function numberValue(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function booleanValue(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
 }
 
 function syncError(context: string, error: { message?: string; code?: string; details?: string }): Error {
@@ -235,7 +248,7 @@ async function ensureLocalSyncIds(db: Database): Promise<void> {
 async function readLocalWords(db: Database): Promise<LocalWord[]> {
   const rows = await db.select<LocalWordRow[]>(
     `SELECT w.*, sc.ease_factor, sc.interval_days, sc.repetitions, sc.next_review,
-            sc.last_reviewed, sc.status
+            sc.last_reviewed, sc.status, sc.easy_ever, sc.learned_at
      FROM words w
      LEFT JOIN srs_cards sc ON sc.word_id = w.id`,
   );
@@ -271,6 +284,8 @@ function localWordToRemote(local: LocalWord, userId: string): JsonRecord {
         nextReview: local.next_review ?? new Date().toISOString(),
         lastReviewed: local.last_reviewed,
         status: local.status ?? 'new',
+        easyEver: Boolean(local.easy_ever),
+        learnedAt: local.learned_at,
       },
     },
     created_at: local.created_at,
@@ -331,10 +346,19 @@ async function applyRemoteWord(
   const srs = payload.srs && typeof payload.srs === 'object'
     ? payload.srs as JsonRecord
     : {};
-  const existingCards = await db.select<Array<{ id: number }>>(
-    'SELECT id FROM srs_cards WHERE word_id = ? ORDER BY id LIMIT 1',
+  const existingCards = await db.select<Array<{
+    id: number;
+    easy_ever: number;
+    learned_at: string | null;
+  }>>(
+    `SELECT id, COALESCE(easy_ever, 0) AS easy_ever, learned_at
+     FROM srs_cards WHERE word_id = ? ORDER BY id LIMIT 1`,
     [wordId],
   );
+  const existingCard = existingCards[0];
+  const easyEver = Boolean(existingCard?.easy_ever) || booleanValue(srs.easyEver);
+  const remoteLearnedAt = nullableString(srs.learnedAt);
+  const learnedAt = existingCard?.learned_at ?? remoteLearnedAt;
   const srsValues = [
     numberValue(srs.easeFactor, 2.5),
     numberValue(srs.intervalDays, 0),
@@ -342,18 +366,22 @@ async function applyRemoteWord(
     stringValue(srs.nextReview, new Date().toISOString()),
     nullableString(srs.lastReviewed),
     stringValue(srs.status, 'new'),
+    easyEver ? 1 : 0,
+    learnedAt,
   ];
-  if (existingCards[0]) {
+  if (existingCard) {
     await db.execute(
       `UPDATE srs_cards SET ease_factor = ?, interval_days = ?, repetitions = ?,
-       next_review = ?, last_reviewed = ?, status = ? WHERE id = ?`,
-      [...srsValues, existingCards[0].id],
+       next_review = ?, last_reviewed = ?, status = ?, easy_ever = ?, learned_at = ?
+       WHERE id = ?`,
+      [...srsValues, existingCard.id],
     );
   } else {
     await db.execute(
       `INSERT INTO srs_cards
-       (word_id, ease_factor, interval_days, repetitions, next_review, last_reviewed, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (word_id, ease_factor, interval_days, repetitions, next_review, last_reviewed,
+        status, easy_ever, learned_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [wordId, ...srsValues],
     );
   }
@@ -837,9 +865,18 @@ async function readLocalPreferences(db: Database): Promise<{
 async function applyRemotePreferences(db: Database, remote: RemotePreferences): Promise<void> {
   for (const [key, value] of Object.entries(remote.payload ?? {})) {
     if (!SYNCED_PREFERENCE_KEYS.has(key) || typeof value !== 'string') continue;
+    let storedValue = value;
+    let updatedAt = remote.updated_at;
+    if (key === ACHIEVEMENT_UNLOCKS_SETTING) {
+      const localValue = await getInternalSetting(db, key);
+      storedValue = mergeAchievementUnlocks(localValue, value);
+      if (storedValue !== serializeAchievementUnlocks(parseAchievementUnlocks(value))) {
+        updatedAt = new Date().toISOString();
+      }
+    }
     await db.execute(
       'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)',
-      [key, value, remote.updated_at],
+      [key, storedValue, updatedAt],
     );
   }
 }
@@ -858,17 +895,41 @@ async function syncPreferences(
   if (error) throw syncError('Could not read preferences', error);
 
   const remote = data as unknown as RemotePreferences | null;
-  const local = await readLocalPreferences(db);
+  let local = await readLocalPreferences(db);
   const syncedBefore = await getInternalSetting(db, CLOUD_PREFERENCES_SYNCED_KEY);
   const shouldDownload = Boolean(remote) && (
     (!syncedBefore && localWasEmpty)
     || (Boolean(syncedBefore) && dateValue(remote?.updated_at) > dateValue(local.updatedAt))
   );
 
+  let remoteNeedsAchievementUpload = false;
+  if (remote) {
+    const localUnlocks = serializeAchievementUnlocks(
+      parseAchievementUnlocks(local.payload[ACHIEVEMENT_UNLOCKS_SETTING]),
+    );
+    const remoteUnlocks = serializeAchievementUnlocks(
+      parseAchievementUnlocks(remote.payload?.[ACHIEVEMENT_UNLOCKS_SETTING]),
+    );
+    const mergedUnlocks = mergeAchievementUnlocks(localUnlocks, remoteUnlocks);
+    remoteNeedsAchievementUpload = mergedUnlocks !== remoteUnlocks;
+    if (mergedUnlocks !== localUnlocks) {
+      await setInternalSetting(db, ACHIEVEMENT_UNLOCKS_SETTING, mergedUnlocks);
+      local = await readLocalPreferences(db);
+    }
+  }
+
   if (remote && shouldDownload) {
     await applyRemotePreferences(db, remote);
     summary.downloaded += 1;
-  } else if (!remote || !syncedBefore || dateValue(local.updatedAt) > dateValue(remote.updated_at)) {
+    local = await readLocalPreferences(db);
+  }
+
+  const shouldUpload = !remote
+    || remoteNeedsAchievementUpload
+    || (!shouldDownload && (
+      !syncedBefore || dateValue(local.updatedAt) > dateValue(remote.updated_at)
+    ));
+  if (shouldUpload) {
     const { error: upsertError } = await supabase.from('user_preferences').upsert({
       user_id: userId,
       payload: local.payload,
@@ -917,6 +978,10 @@ export async function synchronizeCloud(userId: string): Promise<CloudSyncSummary
   const vocabulary = await syncVocabulary(db, userId, remoteVocabulary);
   const decks = await syncDecks(db, userId, remoteDecks);
   const quiz = await syncQuizResults(db, userId, remoteQuiz);
+  const newlyLearned = await refreshAllWordMastery(db);
+  const masteryUpdates = newlyLearned > 0
+    ? await syncVocabulary(db, userId, remoteVocabulary)
+    : { uploaded: 0, downloaded: 0, deleted: 0 };
   const preferences = await syncPreferences(db, userId, localWasEmpty);
-  return combineSummaries(vocabulary, decks, quiz, preferences);
+  return combineSummaries(vocabulary, masteryUpdates, decks, quiz, preferences);
 }

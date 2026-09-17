@@ -11,6 +11,7 @@ import { SettingsPage } from './components/Settings/SettingsPage';
 import { AccountPage } from './components/Account/AccountPage';
 import { DecksPage } from './components/Decks/DecksPage';
 import { DiscoverPage } from './components/Discover/DiscoverPage';
+import { AchievementsPage } from './components/Achievements/AchievementsPage';
 import { isFirstRun, LOCAL_DATA_CHANGED_EVENT } from './lib/database';
 import { backfillMissingLearningContent } from './lib/learningContent';
 import { usePronunciationStore } from './stores/pronunciationStore';
@@ -22,9 +23,14 @@ import { languagePairKey } from './lib/languages';
 import { useAuthStore } from './stores/authStore';
 import { useCloudSyncStore } from './stores/cloudSyncStore';
 import { useDeckStore } from './stores/deckStore';
+import {
+  ACHIEVEMENT_UNLOCKED_EVENT,
+  type AchievementDefinition,
+} from './lib/achievements';
 
 function App() {
   const [page, setPage] = useState<Page>('discover');
+  const [achievementQueue, setAchievementQueue] = useState<AchievementDefinition[]>([]);
   const [setupState, setSetupState] = useState<{ userId: string; done: boolean } | null>(null);
   const stopPronunciation = usePronunciationStore((state) => state.stop);
   const pair = useLanguageStore((state) => state.pair);
@@ -36,6 +42,7 @@ function App() {
   const syncNow = useCloudSyncStore((state) => state.syncNow);
   const pairKey = languagePairKey(pair);
   const setupDone = setupState?.userId === userId ? setupState.done : null;
+  const unlockedAchievement = achievementQueue[0] ?? null;
 
   useEffect(() => {
     void initializeAuth();
@@ -68,6 +75,24 @@ function App() {
   useEffect(() => {
     stopPronunciation();
   }, [page, stopPronunciation]);
+
+  useEffect(() => {
+    const onAchievementUnlocked = (event: Event) => {
+      const achievement = (event as CustomEvent<AchievementDefinition>).detail;
+      if (!achievement) return;
+      setAchievementQueue((queue) => [...queue, achievement]);
+    };
+    window.addEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAchievementUnlocked);
+    return () => window.removeEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAchievementUnlocked);
+  }, []);
+
+  useEffect(() => {
+    if (!unlockedAchievement) return;
+    const timer = window.setTimeout(() => {
+      setAchievementQueue((queue) => queue.slice(1));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [unlockedAchievement]);
 
   useEffect(() => {
     if (!setupDone || !authInitialized || !userId) return;
@@ -129,9 +154,35 @@ function App() {
         {page === 'exercises' && <ExercisePage />}
         {page === 'translate' && <GoogleTranslatePage />}
         {page === 'stats' && <Dashboard />}
+        {page === 'achievements' && <AchievementsPage />}
         {page === 'settings' && <SettingsPage />}
         {page === 'account' && <AccountPage />}
       </main>
+      {unlockedAchievement && (
+        <button
+          type="button"
+          onClick={() => {
+            setPage('achievements');
+            setAchievementQueue((queue) => queue.slice(1));
+          }}
+          className="fixed bottom-5 right-5 z-50 flex w-96 max-w-[calc(100vw-2.5rem)] cursor-pointer items-center gap-4 overflow-hidden rounded-xl border border-amber-300/50 bg-slate-950 p-4 text-left shadow-2xl shadow-black/50 transition-transform hover:-translate-y-1"
+        >
+          <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${unlockedAchievement.accent} text-2xl text-white`}>
+            {unlockedAchievement.icon}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[11px] font-bold uppercase tracking-[0.18em] text-amber-300">
+              Achievement unlocked
+            </span>
+            <span className="mt-1 block truncate font-bold text-white">
+              {unlockedAchievement.name}
+            </span>
+            <span className="block text-xs text-slate-400">
+              {unlockedAchievement.milestone.toLocaleString()} words learned
+            </span>
+          </span>
+        </button>
+      )}
     </div>
   );
 }

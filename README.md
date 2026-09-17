@@ -62,7 +62,9 @@ If every lexical part is known, compounds and phrases are accepted. Unknown entr
 
 After acceptance, the local model creates the learning content and VocabMaster stores the word and its first due review card.
 
-The **Words** list shows ten entries per page. Use **Previous** and **Next** below the list to move between pages; searching by word, translation, or definition resets the list to the first matching page.
+The **Words** list shows ten entries per page. Use **Previous** and **Next** below the list to move between pages; searching by word, translation, or definition resets the list to the first matching page. Every card shows a live countdown to its next Learn review, including seconds when less than an hour remains, and switches to **Due now** automatically. It also shows successful completion counts for Fill in the Blank, Unscramble, and Listening Dictation, plus whether **Easy** has ever been selected. Choose **Edit meanings** on any card to correct both its learning-language definition and translated meaning. Saving updates the local record immediately and queues the new meanings for cloud synchronization.
+
+A word becomes **learned** only after all three exercise types have each been answered correctly at least once and **Easy** has been selected for that word in Learn. The mastery state and its underlying exercise history are synchronized across devices.
 
 ### 3. Discover useful words
 
@@ -101,9 +103,11 @@ Reveal the answer and rate the card:
 | Rating | First learning interval | Later behavior |
 | --- | ---: | --- |
 | Again | 1 minute | Restarts learning and reduces ease after a mature review |
-| Hard | 10 minutes | At least one day longer, approximately `previous × 1.2` |
-| Good | 1 day | At least one day longer, approximately `previous × ease` |
-| Easy | 5 days | Longer than Good, approximately `previous × ease × 1.3` |
+| Hard | 10 minutes | At least one day longer, approximately `previous × 1.1` |
+| Good | 1 day | At least one day longer, approximately `previous × ease × 0.8` |
+| Easy | 4 days | Longer than Good, approximately `previous × ease × 0.8 × 1.2` |
+
+The reduced growth applies whenever a card is rated again. Existing `next_review` dates are not rewritten, preventing a sudden backlog of cards that were already scheduled.
 
 When the loaded queue is finished, VocabMaster immediately queries the database again. Any card whose interval elapsed during the session is shown without starting a separate session. Learning stops only when no card is currently due.
 
@@ -142,7 +146,13 @@ When a multiple-choice or Listening Dictation exercise ends, the results page in
 - Move into the popup and choose **Add** to put an unfamiliar word into the normal vocabulary pipeline.
 - When no card is due, use **Browse All Words** to review translations, examples, and pronunciation without changing SRS scheduling.
 
-### 9. Back up and restore with cloud sync
+### 9. Earn achievements
+
+Open **Achievements** to see the complete Steam-style badge collection. Progress is account-wide across every learning direction. A badge unlocks automatically when the learned-word total reaches 100, 250, 500, 1,000, and each listed milestone through 10,000. The gallery shows unlocked dates, locked goals, the number of words remaining, and progress toward the next badge. Selecting the notification shown at the moment of an unlock opens the gallery.
+
+Progress is derived from synchronized `learned_at` timestamps instead of an editable counter. Once earned, an unlock record is stored in the local database and merged into cloud preferences, so a Steam-style badge remains unlocked even if a learned word is later removed.
+
+### 10. Back up and restore with cloud sync
 
 VocabMaster requires an account at startup. New accounts require a unique, case-insensitive username as well as an email and password. Email confirmation is required; after confirming, return to VocabMaster and sign in with either the email address or username. Accounts created before username support can claim one from the signed-in Account page.
 
@@ -318,9 +328,9 @@ Sound button
 | Table | Responsibility |
 | --- | --- |
 | `words` | Normalized vocabulary, definitions, translations, part of speech, learning/translation languages, and creation time |
-| `srs_cards` | Ease factor, interval, repetitions, status, and next/last review times |
+| `srs_cards` | Ease factor, interval, repetitions, status, next/last review times, whether Easy was ever selected, and the learned timestamp |
 | `generated_content` | AI-generated example sentences associated with words |
-| `quiz_results` | Per-question correctness, exercise type, and session identifiers |
+| `quiz_results` | Per-word question correctness, exercise type, and session identifiers; successful events provide the mastery counters |
 | `decks` | Named, language-specific deck metadata and synchronization identity |
 | `deck_words` | Many-to-many membership between decks and vocabulary words |
 | `settings` | Active learning/translation language pair, Ollama model, pair-specific Google sheet, and personal dictionary additions |
@@ -330,7 +340,7 @@ Sound button
 
 | Table | Responsibility |
 | --- | --- |
-| `vocab_items` | Per-user word snapshots containing definitions, translations, examples, and SRS state |
+| `vocab_items` | Per-user word snapshots containing definitions, translations, examples, SRS state, and mastery metadata |
 | `quiz_events` | Immutable per-user exercise results linked to synchronized words |
 | `decks` | Per-user deck names and synchronized vocabulary UUID memberships |
 | `user_preferences` | A deliberately limited set of portable preferences; device credentials are excluded |

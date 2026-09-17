@@ -218,6 +218,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         update.repetitions,
         update.nextReview,
         update.status,
+        rating,
       );
 
       const nextIndex = currentIndex + 1;

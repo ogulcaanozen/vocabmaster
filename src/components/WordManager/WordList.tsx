@@ -3,19 +3,38 @@ import { useWordStore } from '../../stores/wordStore';
 import { PronunciationButton } from '../Pronunciation/PronunciationButton';
 import { languageOption } from '../../lib/languages';
 import { useLanguageStore } from '../../stores/languageStore';
+import type { Word } from '../../lib/database';
+import { getReviewCountdown } from '../../lib/srsAlgorithm';
 
 const PAGE_SIZE = 10;
 
 export function WordList() {
-  const { words, fetchWords, deleteWord, loading } = useWordStore();
+  const { words, fetchWords, updateWordMeanings, deleteWord, loading } = useWordStore();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
+  const [editingWordId, setEditingWordId] = useState<number | null>(null);
+  const [definitionDraft, setDefinitionDraft] = useState('');
+  const [translationDraft, setTranslationDraft] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const pair = useLanguageStore((state) => state.pair);
+  const learningLanguage = languageOption(pair.learningLanguage);
   const translationLanguage = languageOption(pair.translationLanguage);
 
   useEffect(() => {
     fetchWords();
   }, [fetchWords]);
+
+  useEffect(() => {
+    const refreshCountdowns = () => setNow(Date.now());
+    const timer = window.setInterval(refreshCountdowns, 1000);
+    document.addEventListener('visibilitychange', refreshCountdowns);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshCountdowns);
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -33,6 +52,44 @@ export function WordList() {
   );
   const firstVisibleNumber = currentPage * PAGE_SIZE + 1;
   const lastVisibleNumber = Math.min((currentPage + 1) * PAGE_SIZE, filtered.length);
+
+  const startEditing = (word: Word) => {
+    setEditingWordId(word.id);
+    setDefinitionDraft(word.definition ?? '');
+    setTranslationDraft(word.translation ?? '');
+    setEditError(null);
+  };
+
+  const cancelEditing = () => {
+    if (savingEdit) return;
+    setEditingWordId(null);
+    setDefinitionDraft('');
+    setTranslationDraft('');
+    setEditError(null);
+  };
+
+  const saveMeanings = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (editingWordId === null || savingEdit) return;
+    const definition = definitionDraft.trim();
+    const translation = translationDraft.trim();
+    if (!definition || !translation) {
+      setEditError('Both meaning fields are required.');
+      return;
+    }
+
+    setSavingEdit(true);
+    setEditError(null);
+    const saved = await updateWordMeanings(editingWordId, definition, translation);
+    setSavingEdit(false);
+    if (saved) {
+      setEditingWordId(null);
+      setDefinitionDraft('');
+      setTranslationDraft('');
+    } else {
+      setEditError('The meanings could not be saved. Please try again.');
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -62,12 +119,18 @@ export function WordList() {
         </div>
       ) : (
         <div className="space-y-2">
-          {visibleWords.map((w) => (
-            <div
+          {visibleWords.map((w) => {
+            const countdown = getReviewCountdown(w.next_review, now);
+            const exactReviewTime = countdown.reviewTimestamp === null
+              ? undefined
+              : new Date(countdown.reviewTimestamp).toLocaleString();
+            const displayedStatus = w.mastery_status === 'learned' ? 'learned' : w.status;
+            return (
+              <div
               key={w.id}
-              className="bg-surface-light rounded-lg p-4 flex items-center justify-between group hover:bg-surface-lighter transition-colors"
+              className="group flex items-start justify-between gap-4 rounded-lg bg-surface-light p-4 transition-colors hover:bg-surface-lighter"
             >
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-3">
                   <span className="text-text font-semibold text-lg">{w.word}</span>
                   <PronunciationButton word={w.word} />
@@ -76,37 +139,146 @@ export function WordList() {
                       {w.part_of_speech}
                     </span>
                   )}
-                  {w.status && (
+                  {displayedStatus && (
                     <span
                       className={`text-xs px-2 py-0.5 rounded ${
-                        w.status === 'new'
+                        displayedStatus === 'new'
                           ? 'bg-blue-500/20 text-blue-400'
-                          : w.status === 'learning'
+                          : displayedStatus === 'learning'
                           ? 'bg-warning/20 text-warning'
                           : 'bg-success/20 text-success'
                       }`}
+                      title={w.learned_at ? `Learned ${new Date(w.learned_at).toLocaleString()}` : undefined}
                     >
-                      {w.status}
+                      {displayedStatus}
                     </span>
                   )}
                 </div>
-                {w.definition && (
-                  <p className="text-text-muted text-sm mt-1">{w.definition}</p>
-                )}
-                {w.translation && (
-                  <p className="text-text-dim text-sm mt-0.5">
-                    {translationLanguage.flag} {w.translation}
-                  </p>
+
+                {editingWordId === w.id ? (
+                  <form onSubmit={saveMeanings} className="mt-4 space-y-4">
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-medium text-text-muted">
+                        {learningLanguage.flag} {pair.learningLanguage} definition
+                      </span>
+                      <textarea
+                        value={definitionDraft}
+                        onChange={(event) => {
+                          setDefinitionDraft(event.target.value);
+                          setEditError(null);
+                        }}
+                        rows={3}
+                        disabled={savingEdit}
+                        className="w-full resize-y rounded-lg border border-surface-lighter bg-bg/50 px-3 py-2 text-sm leading-relaxed text-text focus:border-primary focus:outline-none disabled:opacity-60"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-medium text-text-muted">
+                        {translationLanguage.flag} {pair.translationLanguage} meaning
+                      </span>
+                      <textarea
+                        value={translationDraft}
+                        onChange={(event) => {
+                          setTranslationDraft(event.target.value);
+                          setEditError(null);
+                        }}
+                        rows={2}
+                        disabled={savingEdit}
+                        className="w-full resize-y rounded-lg border border-surface-lighter bg-bg/50 px-3 py-2 text-sm leading-relaxed text-text focus:border-primary focus:outline-none disabled:opacity-60"
+                      />
+                    </label>
+                    {editError && (
+                      <p role="alert" className="text-sm text-danger">{editError}</p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={cancelEditing}
+                        disabled={savingEdit}
+                        className="rounded-lg px-4 py-2 text-sm text-text-muted hover:bg-surface hover:text-text disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingEdit || !definitionDraft.trim() || !translationDraft.trim()}
+                        className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingEdit ? 'Saving…' : 'Save meanings'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    {w.definition && (
+                      <p className="text-text-muted text-sm mt-1">{w.definition}</p>
+                    )}
+                    {w.translation && (
+                      <p className="text-text-dim text-sm mt-0.5">
+                        {translationLanguage.flag} {w.translation}
+                      </p>
+                    )}
+                    <div
+                      className="mt-3 flex flex-wrap items-center gap-2"
+                      aria-label="Mastery progress"
+                    >
+                      <span className="text-xs text-text-dim">Correct completions:</span>
+                      <span className="rounded bg-surface px-2 py-1 text-xs text-text-muted">
+                        Fill blank {w.fill_blank_completions}
+                      </span>
+                      <span className="rounded bg-surface px-2 py-1 text-xs text-text-muted">
+                        Unscramble {w.unscramble_completions}
+                      </span>
+                      <span className="rounded bg-surface px-2 py-1 text-xs text-text-muted">
+                        Listening {w.listening_completions}
+                      </span>
+                      <span className={`rounded px-2 py-1 text-xs ${
+                        w.easy_ever
+                          ? 'bg-success/15 text-success'
+                          : 'bg-surface text-text-dim'
+                      }`}>
+                        Easy {w.easy_ever ? '✓' : 'not used'}
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <time
+                        dateTime={w.next_review}
+                        title={exactReviewTime}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${
+                          countdown.due
+                            ? 'border-warning/40 bg-warning/15 text-warning'
+                            : countdown.reviewTimestamp === null
+                              ? 'border-surface-lighter bg-surface text-text-dim'
+                              : 'border-primary/30 bg-primary/10 text-primary-light'
+                        }`}
+                      >
+                        ⏱ {countdown.label}
+                      </time>
+                    </div>
+                  </>
                 )}
               </div>
-              <button
-                onClick={() => deleteWord(w.id)}
-                className="opacity-0 group-hover:opacity-100 text-danger hover:text-red-400 transition-all text-sm px-3 py-1 cursor-pointer"
-              >
-                Delete
-              </button>
-            </div>
-          ))}
+              {editingWordId !== w.id && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => startEditing(w)}
+                    className="rounded-md px-3 py-1.5 text-sm text-primary-light transition-colors hover:bg-primary/10 cursor-pointer"
+                  >
+                    Edit meanings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteWord(w.id)}
+                    className="rounded-md px-3 py-1.5 text-sm text-danger transition-colors hover:bg-danger/10 hover:text-red-400 cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
+              </div>
+            );
+          })}
         </div>
       )}
 

@@ -5,6 +5,17 @@ import {
   type LanguagePair,
   type SupportedLanguage,
 } from './languages';
+import type { ReviewRating } from './srsAlgorithm';
+import { isWordLearned } from './wordMastery';
+import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_UNLOCKED_EVENT,
+  ACHIEVEMENT_UNLOCKS_SETTING,
+  achievementUnlockedAtCount,
+  parseAchievementUnlocks,
+  serializeAchievementUnlocks,
+  type AchievementUnlocks,
+} from './achievements';
 
 let db: Database | null = null;
 
@@ -103,6 +114,8 @@ async function runMigrations(db: Database) {
   await addColumnIfMissing(db, 'quiz_results', 'sync_id', 'TEXT');
   await addColumnIfMissing(db, 'quiz_results', 'updated_at', 'TEXT');
   await addColumnIfMissing(db, 'settings', 'updated_at', 'TEXT');
+  await addColumnIfMissing(db, 'srs_cards', 'easy_ever', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'srs_cards', 'learned_at', 'TEXT');
   await db.execute(`
     CREATE TABLE IF NOT EXISTS sync_tombstones (
       sync_id TEXT PRIMARY KEY,
@@ -227,6 +240,8 @@ export interface SrsCard {
   next_review: string;
   last_reviewed: string | null;
   status: string;
+  easy_ever: number;
+  learned_at: string | null;
 }
 
 export interface DueCard extends Word {
@@ -247,6 +262,17 @@ export interface ExerciseWord extends Word {
   example_sentence: string | null;
 }
 
+export interface WordWithProgress extends Word {
+  status: string;
+  next_review: string;
+  easy_ever: number;
+  learned_at: string | null;
+  fill_blank_completions: number;
+  unscramble_completions: number;
+  listening_completions: number;
+  mastery_status: 'in_progress' | 'learned';
+}
+
 export interface Deck {
   id: number;
   sync_id: string;
@@ -262,6 +288,15 @@ export interface LearningAvailability {
   total_words: number;
   due_cards: number;
   next_review: string | null;
+}
+
+export interface LearnedWordTimelineEntry {
+  learned_at: string;
+}
+
+export interface AchievementSnapshot {
+  timeline: LearnedWordTimelineEntry[];
+  unlocks: AchievementUnlocks;
 }
 
 export interface CachedDiscoveryContent {
@@ -353,16 +388,81 @@ export async function getWordsNeedingLearningContent(languagePair?: LanguagePair
   );
 }
 
-export async function getWordsWithSrs(languagePair?: LanguagePair): Promise<(Word & { status: string; next_review: string })[]> {
+export async function getWordsWithSrs(languagePair?: LanguagePair): Promise<WordWithProgress[]> {
   const db = await getDb();
   const pair = languagePair ?? await getLanguagePair();
-  return await db.select(
-    `SELECT w.*, sc.status, sc.next_review
+  return await db.select<WordWithProgress[]>(
+    `SELECT w.*, sc.status, sc.next_review,
+       COALESCE(sc.easy_ever, 0) AS easy_ever,
+       sc.learned_at,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = w.id AND qr.question_type = 'fill_blank' AND qr.correct = 1)
+         AS fill_blank_completions,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = w.id AND qr.question_type = 'unscramble' AND qr.correct = 1)
+         AS unscramble_completions,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = w.id AND qr.question_type = 'listening' AND qr.correct = 1)
+         AS listening_completions,
+       CASE WHEN sc.learned_at IS NOT NULL THEN 'learned' ELSE 'in_progress' END
+         AS mastery_status
      FROM words w LEFT JOIN srs_cards sc ON w.id = sc.word_id
      WHERE w.learning_language = ? AND w.translation_language = ?
      ORDER BY w.created_at DESC`,
     [pair.learningLanguage, pair.translationLanguage],
   );
+}
+
+async function readLearnedWordTimeline(database: Database): Promise<LearnedWordTimelineEntry[]> {
+  return await database.select<LearnedWordTimelineEntry[]>(
+    `SELECT sc.learned_at
+     FROM srs_cards sc
+     JOIN words w ON w.id = sc.word_id
+     WHERE sc.learned_at IS NOT NULL
+     ORDER BY datetime(sc.learned_at) ASC, w.id ASC`,
+  );
+}
+
+async function readAchievementUnlocks(database: Database): Promise<AchievementUnlocks> {
+  const rows = await database.select<Array<{ value: string }>>(
+    'SELECT value FROM settings WHERE key = ?',
+    [ACHIEVEMENT_UNLOCKS_SETTING],
+  );
+  return parseAchievementUnlocks(rows[0]?.value);
+}
+
+async function ensureAchievementUnlocks(
+  database: Database,
+  timeline: LearnedWordTimelineEntry[],
+): Promise<{ unlocks: AchievementUnlocks; changed: boolean; newlyUnlocked: Set<number> }> {
+  const existing = await readAchievementUnlocks(database);
+  const unlocks = { ...existing };
+  const newlyUnlocked = new Set<number>();
+  for (const achievement of ACHIEVEMENTS) {
+    const key = String(achievement.milestone);
+    const unlockedAt = timeline[achievement.milestone - 1]?.learned_at;
+    if (!unlocks[key] && unlockedAt) {
+      unlocks[key] = unlockedAt;
+      newlyUnlocked.add(achievement.milestone);
+    }
+  }
+  const serialized = serializeAchievementUnlocks(unlocks);
+  const changed = serialized !== serializeAchievementUnlocks(existing);
+  if (changed) {
+    await database.execute(
+      'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)',
+      [ACHIEVEMENT_UNLOCKS_SETTING, serialized, new Date().toISOString()],
+    );
+  }
+  return { unlocks, changed, newlyUnlocked };
+}
+
+export async function getAchievementSnapshot(): Promise<AchievementSnapshot> {
+  const db = await getDb();
+  const timeline = await readLearnedWordTimeline(db);
+  const { unlocks, changed } = await ensureAchievementUnlocks(db, timeline);
+  if (changed) notifyLocalDataChanged();
+  return { timeline, unlocks };
 }
 
 export async function deleteWord(wordId: number): Promise<void> {
@@ -587,6 +687,21 @@ export async function updateWord(wordId: number, definition: string, translation
   notifyLocalDataChanged();
 }
 
+export async function updateWordMeanings(
+  wordId: number,
+  definition: string,
+  translation: string,
+): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE words
+     SET definition = ?, translation = ?, updated_at = ?
+     WHERE id = ?`,
+    [definition.trim(), translation.trim(), new Date().toISOString(), wordId],
+  );
+  notifyLocalDataChanged();
+}
+
 export async function fillMissingWordLearningContent(
   wordId: number,
   definition: string,
@@ -655,19 +770,95 @@ export async function getLearningAvailability(languagePair?: LanguagePair): Prom
   return availability ?? { total_words: 0, due_cards: 0, next_review: null };
 }
 
-export async function reviewCard(cardId: number, easeFactor: number, intervalDays: number, repetitions: number, nextReview: string, status: string): Promise<void> {
+async function refreshWordMastery(
+  database: Database,
+  wordId: number,
+  learnedAt: string = new Date().toISOString(),
+): Promise<boolean> {
+  const rows = await database.select<Array<{
+    easy_ever: number;
+    learned_at: string | null;
+    fill_blank_completions: number;
+    unscramble_completions: number;
+    listening_completions: number;
+  }>>(
+    `SELECT COALESCE(sc.easy_ever, 0) AS easy_ever, sc.learned_at,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = sc.word_id AND qr.question_type = 'fill_blank' AND qr.correct = 1)
+         AS fill_blank_completions,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = sc.word_id AND qr.question_type = 'unscramble' AND qr.correct = 1)
+         AS unscramble_completions,
+       (SELECT COUNT(*) FROM quiz_results qr
+        WHERE qr.word_id = sc.word_id AND qr.question_type = 'listening' AND qr.correct = 1)
+         AS listening_completions
+     FROM srs_cards sc WHERE sc.word_id = ? LIMIT 1`,
+    [wordId],
+  );
+  const progress = rows[0];
+  if (!progress || progress.learned_at || !isWordLearned({
+    easyEver: Boolean(progress.easy_ever),
+    fillBlankCompletions: Number(progress.fill_blank_completions),
+    unscrambleCompletions: Number(progress.unscramble_completions),
+    listeningCompletions: Number(progress.listening_completions),
+  })) {
+    return false;
+  }
+
+  await database.execute(
+    'UPDATE srs_cards SET learned_at = ? WHERE word_id = ? AND learned_at IS NULL',
+    [learnedAt, wordId],
+  );
+  await database.execute('UPDATE words SET updated_at = ? WHERE id = ?', [learnedAt, wordId]);
+
+  const timeline = await readLearnedWordTimeline(database);
+  const { newlyUnlocked } = await ensureAchievementUnlocks(database, timeline);
+  const achievement = achievementUnlockedAtCount(timeline.length);
+  if (achievement && newlyUnlocked.has(achievement.milestone) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(ACHIEVEMENT_UNLOCKED_EVENT, {
+      detail: achievement,
+    }));
+  }
+  return true;
+}
+
+export async function refreshAllWordMastery(database?: Database): Promise<number> {
+  const activeDb = database ?? await getDb();
+  const words = await activeDb.select<Array<{ id: number }>>('SELECT id FROM words');
+  let learned = 0;
+  for (const word of words) {
+    if (await refreshWordMastery(activeDb, word.id)) learned += 1;
+  }
+  return learned;
+}
+
+export async function reviewCard(
+  cardId: number,
+  easeFactor: number,
+  intervalDays: number,
+  repetitions: number,
+  nextReview: string,
+  status: string,
+  rating: ReviewRating,
+): Promise<void> {
   const db = await getDb();
   const now = new Date().toISOString();
   await db.execute(
     `UPDATE srs_cards SET ease_factor = ?, interval_days = ?, repetitions = ?,
-     next_review = ?, last_reviewed = ?, status = ? WHERE id = ?`,
-    [easeFactor, intervalDays, repetitions, nextReview, now, status, cardId]
+     next_review = ?, last_reviewed = ?, status = ?,
+     easy_ever = CASE WHEN ? = 'easy' THEN 1 ELSE easy_ever END
+     WHERE id = ?`,
+    [easeFactor, intervalDays, repetitions, nextReview, now, status, rating, cardId]
   );
-  await db.execute(
-    `UPDATE words SET updated_at = ?
-     WHERE id = (SELECT word_id FROM srs_cards WHERE id = ?)`,
-    [now, cardId],
+  const cards = await db.select<Array<{ word_id: number }>>(
+    'SELECT word_id FROM srs_cards WHERE id = ?',
+    [cardId],
   );
+  const wordId = cards[0]?.word_id;
+  if (wordId) {
+    await refreshWordMastery(db, wordId, now);
+    await db.execute('UPDATE words SET updated_at = ? WHERE id = ?', [now, wordId]);
+  }
   notifyLocalDataChanged();
 }
 
@@ -787,6 +978,7 @@ export async function saveQuizResult(
      VALUES (?, ?, ?, ?, ?, ?)`,
     [sessionId, wordId, questionType, correct, crypto.randomUUID(), now]
   );
+  if (correct) await refreshWordMastery(db, wordId, now);
   notifyLocalDataChanged();
 }
 
